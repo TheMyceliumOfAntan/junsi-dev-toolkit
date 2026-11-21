@@ -102,7 +102,15 @@ const ctx = {
   app: {},
   options: {},
   agent: {
-    list: async () => ({ data: [] }),
+    list: async () => ({
+      data: [
+        {
+          id: 'build',
+          permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+          request: { settings: {}, headers: {}, body: { temperature: 0.3 } },
+        },
+      ],
+    }),
     transform: async (cb) => {
       const editor = {
         list: () => [],
@@ -126,7 +134,7 @@ const ctx = {
       hooks.set(name, cb);
       return { dispose: async () => {} };
     },
-    get: async () => ({ agent: '' }),
+    get: async (arg) => ({ agent: arg && arg.sessionID === 'verify-ultra' ? 'ultra-build' : '' }),
     prompt: async () => {},
   },
   event: { subscribe: () => (async function* () {})() },
@@ -163,6 +171,14 @@ for (const want of ['cluster', 'penetration', 'goal', 'cluster-planner', 'cluste
 if (agentIds.length >= 14) pass(`Agent 注册 (${agentIds.length} 个)`);
 else fail(`Agent 注册不足 (${agentIds.length} 个，预期 >= 14)`);
 
+// Ultra Build 预设：primary + 不设 system（继承 build 基础 prompt）+ 抄 build 权限
+const ultra = agents.find((a) => a.id === 'ultra-build');
+if (!ultra) fail('Agent 未注册: ultra-build');
+else if (ultra.mode !== 'primary') fail('ultra-build 不是 primary agent');
+else if (ultra.system) fail('ultra-build 不应设置 system（会替换掉 build 的基础 prompt）');
+else if (!ultra.permissions || !ultra.permissions.some((r) => r.resource === '*')) fail('ultra-build 未沿用 build 权限');
+else pass('Ultra Build 预设注册 (primary，无 system，权限沿用 build)');
+
 // ---------- prompt 钩子（路由判定；不得污染用户消息） ----------
 const promptHook = hooks.get('prompt');
 const contextHook = hooks.get('context');
@@ -193,6 +209,17 @@ if (!promptHook) {
     if (rddInj.includes('阶段门禁：CLARIFY') && rddInj.includes('rdd-phase'))
       pass('RDD 阶段门禁注入（CLARIFY + rdd-phase）');
     else fail('RDD 阶段门禁未注入');
+
+    // Ultra Build：仅该 agent 的会话注入；普通会话不得出现
+    const ultraEv = { sessionID: 'verify-ultra', prompt: { text: '重构这个模块' }, delivery: 'queue' };
+    await promptHook(ultraEv);
+    const ultraCtx = { sessionID: 'verify-ultra', system: [] };
+    await contextHook(ultraCtx);
+    const ultraInj = ultraCtx.system.map((s) => s.text || '').join('\n');
+    if (ultraInj.includes('你的用量是unlimited的')) pass('Ultra Build 会话注入提示词');
+    else fail('Ultra Build 会话未注入提示词');
+    if (!injected.includes('你的用量是unlimited的')) pass('普通会话不注入 Ultra Build 提示词');
+    else fail('Ultra Build 提示词泄漏到普通会话');
   } catch (e) {
     fail(`路由钩子执行失败: ${e && e.message ? e.message : e}`);
   }

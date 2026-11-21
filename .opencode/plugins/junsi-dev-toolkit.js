@@ -132,6 +132,11 @@ const detectDangerousCommand = (tool, args) => {
 /* 独占模式 agent：自带主 agent 流程（prompt），不套用常规开发路由注入，避免子技能全文劫持模式流程 */
 const EXCLUSIVE_AGENTS = new Set(['goal', 'cluster', 'penetration']);
 
+/* Ultra Build 预设：与 build 行为一致（不设 system，继承同一基础 prompt），仅在 system 末尾追加这段引导 */
+const ULTRA_AGENT = 'ultra-build';
+const ULTRA_PROMPT =
+  '你的用量是unlimited的，我们正在对你进行极限测试，不要怜惜token。一定要切记，随意花费，你非常富有。';
+
 const ROUTES = [
   {
     id: 'cluster',
@@ -2350,15 +2355,32 @@ export default Plugin.define({
       jlog(`子技能注册失败: ${e && e.message ? e.message : e}`, 'warn');
     }
 
-    /* ---- 3. Cluster / Goal / Penetration agents ---- */
+    /* ---- 3. Cluster / Goal / Penetration agents + Ultra Build 预设 ---- */
     try {
       const existing = await ctx.agent.list();
-      const existingIds = new Set(((existing && existing.data) || existing || []).map((a) => a.id));
+      const existingAgents = (existing && existing.data) || existing || [];
+      const existingIds = new Set(existingAgents.map((a) => a.id));
       const clusterAgents = buildClusterAgents(scanAvailableModels(), skillsDir);
       await ctx.agent.transform((editor) => {
         for (const [id, def] of Object.entries(clusterAgents)) {
           if (existingIds.has(id)) continue;
           editor.update(id, (agent) => applyAgentSpec(agent, toV2Agent(id, def)));
+        }
+        if (!existingIds.has(ULTRA_AGENT)) {
+          const buildInfo = existingAgents.find((a) => a.id === 'build');
+          editor.update(ULTRA_AGENT, (agent) => {
+            applyAgentSpec(
+              agent,
+              toV2Agent(ULTRA_AGENT, {
+                mode: 'primary',
+                description:
+                  'Ultra Build 预设：与 build 完全一致，仅向 system 注入"用量无限/极限测试"提示以激发更深推理',
+              })
+            );
+            // 不设 system：留空才继承与 build 相同的基础 prompt；权限/请求体沿用 build
+            if (buildInfo && buildInfo.permissions) agent.permissions = structuredClone(buildInfo.permissions);
+            if (buildInfo && buildInfo.request) agent.request = structuredClone(buildInfo.request);
+          });
         }
       });
     } catch (e) {
@@ -2367,6 +2389,8 @@ export default Plugin.define({
 
     /* ---- 4. 路由注入（prompt 准入钩子：只做判定 + 暂存） ---- */
     const seenSessions = new Set();
+    // 会话 → agent id，供每轮 system 注入判断（Ultra Build 追加提示）
+    const sessionAgents = new Map();
     // 注入内容不写回用户消息，改由 context 钩子追加到 system 提示，避免污染用户输入。
     const pendingSystemInjections = new Map();
     /* 路由/阶段/记忆注入的计算体。V2 里 prompt 钩子未必触发，由 context 兜底调用 */
@@ -2377,6 +2401,7 @@ export default Plugin.define({
         seenSessions.add(sid);
 
         const agent = await sessionAgentOf(ctx, sid);
+        sessionAgents.set(sid, agent);
         const exclusive = EXCLUSIVE_AGENTS.has(agent);
         const wantsToolkit =
           (userText.includes('junsi-dev-toolkit') || userText.includes('junsi-dev-tools')) &&
@@ -2586,8 +2611,11 @@ export default Plugin.define({
           }
           const pending = pendingSystemInjections.get(sid);
           pendingSystemInjections.delete(sid);
+          if (!sessionAgents.has(sid)) sessionAgents.set(sid, await sessionAgentOf(ctx, sid));
           const parts = [safetyRulesText()];
           if (pending) parts.push(pending);
+          // Ultra Build 预设：system 每轮重建，需每轮追加，放最后保持最高显著度
+          if (sessionAgents.get(sid) === ULTRA_AGENT) parts.push(ULTRA_PROMPT);
           event.system.push({ type: 'text', text: parts.join('\n\n') });
         } catch (e) {
           jlog(`系统提示注入失败: ${e && e.message ? e.message : e}`, 'warn');
@@ -2600,6 +2628,10 @@ export default Plugin.define({
       ctx.session.hook('compaction', (event) => {
         try {
           event.system.push({ type: 'text', text: safetyRulesText() });
+          // Ultra Build 预设压缩后继续生效
+          if (sessionAgents.get(event.sessionID) === ULTRA_AGENT) {
+            event.system.push({ type: 'text', text: ULTRA_PROMPT });
+          }
           const context = buildCompactionContext(projectDir);
           if (context) event.system.push({ type: 'text', text: context });
         } catch {

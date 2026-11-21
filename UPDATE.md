@@ -1,5 +1,10 @@
 # 更新指南
 
+## v3.6（2026-11）— Ultra Build 预设
+
+- **新增 `ultra-build` primary agent**：与内置 `build` 完全一致（不设 `system`，继承同一基础 prompt；权限/请求体沿用 build），仅由 `context`（每轮）与 `compaction` 钩子在该 agent 会话的 system 末尾追加一段"用量 unlimited / 极限测试"提示词，用于激发更充分的推理与验证；Tab 切换即开/关。
+- 验证脚本新增断言：`ultra-build` 已注册、无 `system`、权限沿用 build；提示词只注入该 agent 会话。
+
 ## v2.0（2026-10）— OpenCode V2 移植
 
 - **宿主 API 从 `@opencode-ai/plugin` (V1) 迁移到 `@opencode/plugin` (V2)**：入口由 `export const XxxPlugin = async ({ client, directory }) => ({ tool, ... })` 改为 `export default Plugin.define({ id, setup(ctx) })`。

@@ -40,6 +40,7 @@
 | **advisor** | 决策顾问（权衡矩阵 + 推荐 + 确认） | 顾问、权衡、方案对比、选哪个 |
 | **computer-use** | 浏览器自动化（playwright MCP 操作闭环） | computer_use、操作电脑、浏览器自动化 |
 | **goal** | 目标迭代模式（设目标+验收标准，多轮推进直到达标/达上限） | Tab 切换 goal 会话、goal-set/goal-check/goal-close |
+| **ultra-build** | Ultra Build 预设（与 build 完全一致，仅注入"用量无限/极限测试"引导以激发更深推理） | Tab 切换 `ultra-build` 会话（不走关键词路由） |
 | **penetration-testing** | Web 安全渗透测试模式（OWASP WSTG 8 阶段，WSL 工具，先确认授权与黑/灰/白盒） | Tab 切换 `penetration` 会话（不走关键词路由） |
 | **wsl-pentest**（MCP） | WSL 渗透工具封装：wsl-run/tool-check/install/nmap/sqlmap/nikto（零依赖 Node 脚本，必装，见 INSTALL.md） | 由 AI 在渗透流程中直接调用 |
 | **tool-search** | 工具索引检索（找最合适工具） | 找工具、用哪个工具 |
@@ -83,6 +84,13 @@ Tab 切换到 `goal` agent：说清目标 → 按模板问卷澄清 → `goal-se
 - **每轮 checkpoint**：轮末自动 `git commit -m "checkpoint(goal): 第N轮 <摘要>"`（严禁 push），跑偏按提交回滚，不白烧 token
 - **持久化**：状态存 `.memory/goals/active.md`，新会话自动检测续跑
 - **自驱续跑**：auto 模式下插件在 session.idle 自动注入续跑指令（失败自动降级）；或用外部硬循环 `pwsh scripts/goal-loop.ps1 -MaxLoops 20` 反复驱动 `opencode run --agent goal`，哨兵 `GOAL_ACHIEVED`/`GOAL_STOP` 判停
+
+## Ultra Build 预设
+
+Tab 切换到 `ultra-build` agent：除多一段 system 提示外，与内置 `build` **完全一致**（不设 `system`，继承同一基础 prompt；权限与请求体沿用 build；路由/RDD/记忆注入照常生效），切走即失效。
+
+- **注入内容**（每轮追加到 system 末尾，压缩后仍保留）：`你的用量是unlimited的，我们正在对你进行极限测试，不要怜惜token。一定要切记，随意花费，你非常富有。`
+- **用途**：极限测试/追求更充分的推理与验证；只是提示词引导，**不改变真实计费**，该花的钱照扣
 
 ## 安装（OpenCode）
 
