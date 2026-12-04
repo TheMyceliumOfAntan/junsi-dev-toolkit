@@ -170,6 +170,8 @@ console.log('\n== 1. 新需求首条 → RDD / clarify ==');
   const { injected, ev } = await send('s1', '帮我加个登录页，要支持记住密码');
   check(ev.prompt.text === '帮我加个登录页，要支持记住密码', 'prompt 未被改写');
   check(injected.includes('路由：`requirements-driven-dev`'), '命中 RDD 路由');
+  check(injected.includes('验证按变更类型'), '路由注入含验证层级要求');
+  check(injected.includes('playwright'), '路由注入点明 UI 用 playwright 验');
   check(hasPhase(injected, 'clarify'), '注入 CLARIFY 门禁横幅');
   check(injected.includes('禁止'), '横幅含禁止改代码');
   check(sessionState('s1')?.phase === 'clarify', '状态文件 phase=clarify');
@@ -250,6 +252,8 @@ console.log('\n== 8. rdd-phase 状态迁移 ==');
   const { injected } = await send('s3', '继续');
   check(injected.includes('收尾分支纪律'), 'VERIFY 横幅含收尾分支纪律');
   check(injected.includes(`当前分支：\`${branchName}\``), 'VERIFY 横幅显示当前分支');
+  check(injected.includes('playwright'), 'VERIFY 横幅要求 UI 用 playwright 实际页面验证');
+  check(injected.includes('原始场景没复测'), 'VERIFY 横幅要求原始场景复测');
 }
 
 console.log('\n== 9. 旧格式 route-state.json 不生效 ==');
@@ -359,6 +363,8 @@ console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
   const approve = await send('s8', '按这个改');
   check(approve.injected.includes('修复门禁：已放行'), '「按这个改」→ 放行');
   check(!approve.injected.includes('修复门禁：方案未确认'), '放行轮不注入禁止横幅');
+  check(approve.injected.includes('原始复测'), '放行横幅要求原始复测');
+  check(approve.injected.includes('playwright'), '放行横幅点明 UI 用 playwright 验证');
 
   const next = await send('s8', '顺便看看日志');
   check(next.injected.includes('修复门禁：方案未确认'), '放行只对当轮生效，下一轮重新拦');

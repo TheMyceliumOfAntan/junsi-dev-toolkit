@@ -156,5 +156,7 @@ MCP/project-docs 工具不可用时：提示用户后继续（此时才允许退
 - 用"移除/禁用/换成静态占位"冒充修复
 - 跟着 AI 评审扩大范围（本 PR 只修 A，顺手改 B/C），或第 3 轮还在改
 - 验证时说"通过"但不粘贴命令输出
+- 跑单测/编译通过就说"修好了"（UI/交互/媒体必须用 playwright 实际打开页面操作，见 `shared/ai-compliance.md` 验证表）
+- 原始场景没复测就提 PR
 - 改代码前不做 checkpoint / 编译通过就当完事 / 改完不更新文档
 - 用 PowerShell `Set-Content`/`-replace` 改源码（破坏 UTF-8 编码，见 `shared/ai-compliance.md` 文件编辑禁忌）

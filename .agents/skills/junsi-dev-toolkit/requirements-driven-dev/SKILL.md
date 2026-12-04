@@ -170,9 +170,10 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 ### 3.1 质量门禁 —— 实际运行，不是肉眼检查
 - Lint / Typecheck / Build / 现有测试，全部实际执行并**粘贴关键输出**。
 - `编译通过 ≠ 代码能跑`，`grep/阅读 ≠ 验证`。
+- **按变更类型补验证**（见 `shared/ai-compliance.md`「验证必须匹配变更类型」）：UI/样式/交互/媒体必须用 playwright 打开实际页面按用户路径操作，粘截图 + console + network；API 变更实际请求；桌面端启动真实应用。**单测通过不能替代 UI/交互验收**。
 
 ### 3.2 提议并执行测试场景
-正常 / 边界 / 异常各至少一条，写明输入与预期，实际跑或给出可执行命令。
+正常 / 边界 / 异常各至少一条，写明输入与预期，实际跑或给出可执行命令。**UI 场景必须真的在页面上点**（playwright），不是只写"建议测试"。跑不了（缺环境/账号/设备）→ 明说未验证及缺什么，不许当作通过。
 
 ### 3.3 影响分析
 搜索调用方，列出谁依赖这段代码，确认没有下游破坏。
@@ -211,6 +212,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 - [ ] 已回到基线分支（PR 合并后切回并 pull / 本地 merge 回 main），工作分支已删除或已说明未合并原因
 - [ ] Lint / Typecheck / Build 实际运行通过（粘贴输出）
 - [ ] 现有测试全部通过（粘贴输出）
+- [ ] 验证层级与变更类型匹配（UI/交互/媒体已用 playwright 实际页面操作，粘截图 + console），没有用单测冒充
 - [ ] 测试场景已提议并验证
 - [ ] 影响分析已执行
 - [ ] 结果与 Phase 1 意图逐条匹配
@@ -228,6 +230,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 - 范围变更后不更新方案就继续写
 - 跟着 PR 评审把范围越改越大（范围外问题另开 PR，见 shared/ai-compliance.md）
 - Build/测试不跑就声称完成
+- 只跑单测/编译就当验证通过（UI、交互、媒体必须实际打开页面操作）
 - 加了方案里没有的功能
 - 绕过 project-docs 直接改 `docs/` 下的文档
 

@@ -10,6 +10,7 @@
 - **Penetration 渗透测试模式**：Tab 切换 `penetration` 专属会话，按 OWASP WSTG 8 阶段流程用 WSL 渗透工具执行测试；除 `docs/penetration-reports/` 报告外不写任何文件。配套 `wsl-pentest` MCP 服务器（零依赖 Node 脚本）封装 `wsl-run` / `wsl-tool-check` / `wsl-install` / `wsl-nmap` / `wsl-sqlmap` / `wsl-nikto` 六个工具（**必装**），未配置 MCP 自动回退 bash 执行 `wsl -e ...`。仅限已获授权目标。
 
 - **证据优先的 Bug 修复（diagnose-before-fix）**：融合对抗性审查流程 — 证据三档标签（已证明/已读证/潜在）、先立基线区分新旧问题、warning 免费 bug 索引、一次性探针、回归必须验证"没修复时会失败"、实测细则与反模式清单。**修复门禁（v3.6）**：方案未确认的每一轮插件注入 🚫 横幅禁止改代码；方案卡必须写「改完后用户可见行为 + 降级与副作用 + 回滚」，禁止用"移除/禁用/换成静态占位"冒充修复。
+- **验证按变更类型（v3.6）**：编译/单测通过只证明代码自洽——UI、交互、样式、媒体问题必须用 playwright 打开实际页面按用户路径操作（截图 + console + network），原始场景必须亲手复测；API 实际请求、桌面端启动真应用。跑不了就明说"未验证 + 缺什么"，不许说修好了、不许提 PR。
 - **PR 评审响应纪律（v3.6）**：AI 评审只当建议——先分类（本 PR 引入 / 范围外 / 风格偏好 / 评审误判），只修本 PR 引入的问题，范围外记录不修；往返 ≤2 轮，文件数/问题数上涨即熔断停下汇报，不跟着评审越改越大。
 - **决策顾问（advisor）**：多方案权衡矩阵 → 明确推荐 → question 确认 → store-decision 落地，覆盖"哪个方案好/怎么选"类复杂决策。
 - **浏览器自动化（computer-use）**：playwright MCP 操作闭环（截图 → 定位 → 操作 → 验证），含 opencode.json 配置模板。
