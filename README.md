@@ -9,7 +9,8 @@
 - **Goal 目标迭代模式**：Tab 切换 `goal` agent——设定目标与可验证验收标准后多轮迭代推进，直到全部达标或达到轮次上限。`goal-set`/`goal-check`/`goal-close` 三工具把目标、标准勾选、轮次计数持久化到 `.memory/goals/`（confirm 每轮确认 / auto 连跑；默认 10 轮，0=无限需二次确认）；活动 Goal 跨会话自动检测续跑；达标输出 `GOAL_ACHIEVED` 哨兵供 `scripts/goal-loop.ps1` 外部硬循环判停。
 - **Penetration 渗透测试模式**：Tab 切换 `penetration` 专属会话，按 OWASP WSTG 8 阶段流程用 WSL 渗透工具执行测试；除 `docs/penetration-reports/` 报告外不写任何文件。配套 `wsl-pentest` MCP 服务器（零依赖 Node 脚本）封装 `wsl-run` / `wsl-tool-check` / `wsl-install` / `wsl-nmap` / `wsl-sqlmap` / `wsl-nikto` 六个工具（**必装**），未配置 MCP 自动回退 bash 执行 `wsl -e ...`。仅限已获授权目标。
 
-- **证据优先的 Bug 修复（diagnose-before-fix）**：融合对抗性审查流程 — 证据三档标签（已证明/已读证/潜在）、先立基线区分新旧问题、warning 免费 bug 索引、一次性探针、回归必须验证"没修复时会失败"、实测细则与反模式清单。
+- **证据优先的 Bug 修复（diagnose-before-fix）**：融合对抗性审查流程 — 证据三档标签（已证明/已读证/潜在）、先立基线区分新旧问题、warning 免费 bug 索引、一次性探针、回归必须验证"没修复时会失败"、实测细则与反模式清单。**修复门禁（v3.6）**：方案未确认的每一轮插件注入 🚫 横幅禁止改代码；方案卡必须写「改完后用户可见行为 + 降级与副作用 + 回滚」，禁止用"移除/禁用/换成静态占位"冒充修复。
+- **PR 评审响应纪律（v3.6）**：AI 评审只当建议——先分类（本 PR 引入 / 范围外 / 风格偏好 / 评审误判），只修本 PR 引入的问题，范围外记录不修；往返 ≤2 轮，文件数/问题数上涨即熔断停下汇报，不跟着评审越改越大。
 - **决策顾问（advisor）**：多方案权衡矩阵 → 明确推荐 → question 确认 → store-decision 落地，覆盖"哪个方案好/怎么选"类复杂决策。
 - **浏览器自动化（computer-use）**：playwright MCP 操作闭环（截图 → 定位 → 操作 → 验证），含 opencode.json 配置模板。
 - **工具检索（tool-search）**：内置工具索引，按关键词返回最合适工具 + 使用时机，解决"不知道用哪个工具"。
@@ -17,7 +18,7 @@
 
 - **Cluster 模式（Agent 集群）**：主 Agent（`cluster`，Tab 切换）总体规划 → **动态检测本机可用模型**（`cluster-scan-models`，读 auth.json + 环境变量）→ 生成任务块→专精模型分配方案（`cluster-allocation`）→ **question 工具问用户确认** → 派发给 5 个专精 Subagent 并行执行 → 汇总验证。Subagent 模型按本机可用性自动降级。
 - **破坏性操作护栏（v3.5.2）**：每轮 system 注入硬规则——禁止对 `$HOME`/`~`/`%USERPROFILE%`/盘根递归删除或覆盖（PowerShell 变量名不区分大小写，`$home` 就是只读自动变量 `$HOME`），**删除目标必须是字面路径**（用变量、`Split-Path`、`Join-Path`、`..` 算出来的目标一律拦截，真实路径运行前不可见），禁止删除 `.ssh`/`.config`/`.cargo`/`.rustup`/`.bun`/`.local`/`AppData` 等；另注册 `tool.execute.before` 命令级拦截（`Remove-Item -Recurse` / `rm -rf` / `rmdir /s` / `robocopy /MIR` 命中主目录、受保护目录或计算目标直接报错，`-WhatIf` 演练放行），项目内 `./dist`、`./node_modules` 等清理不受影响；护栏注册失败会在注入文本里显式告警。同一护栏还拦截用 PowerShell `Set-Content`/`Out-File`/`Add-Content` 写源码与文档（Windows PowerShell 5.1 默认 GBK，UTF-8 中文会乱码），要求改用编辑工具。
-- **分支收尾纪律（v3.5.1）**：checkpoint 只提交在当前分支，禁止为备份新建/切换分支；开工自动记录基线分支（`origin/HEAD` → `main`/`master`），收尾必须回基线——走 PR 的项目合并后 `git checkout <base> && git pull --ff-only && git branch -d <work>`，不走 PR 的项目本地 `merge --ff-only`；PR 未合并需明确报告分支与链接，不允许把用户留在 `fix/`、`feat/` 分支上。
+- **分支收尾纪律（v3.5.1）**：checkpoint 只提交在当前分支，禁止为备份新建/切换分支；开工自动记录基线分支（`origin/HEAD` → `main`/`master`），收尾必须回基线——走 PR 的项目合并后 `git checkout <base> && git pull --ff-only && git branch -d <work>`，不走 PR 的项目本地 `merge --ff-only`；PR 未合并需明确报告分支与链接，不允许把用户留在 `fix/`、`feat/` 分支上。PR 评审按响应纪律处理（只修本 PR 引入的问题，范围外另开 PR，≤2 轮熔断）。
 - **RDD 阶段门禁（v3.5）**：`requirements-driven-dev` 走 `clarify → plan-pending → implement → verify` 状态机（`rdd-phase` 工具 + 每轮注入门禁横幅）。**方案未经用户「开始」确认前，插件横幅明确禁止改代码**；路由锁按会话隔离、8 小时滑动续期，补充信息/同类关键词不再抢锁（只有显式「切换路由」才换流程）；中途补充分级处理——细节纠正直接并入，范围变更打回 `clarify` 重新确认；`IMPLEMENT` 前与 `VERIFY` 前各强制一次 git checkpoint（`-c commit.gpgsign=false`，必须贴 hash）。
 - **代码级路由 + 子技能全文注入**：插件用关键词正则匹配用户消息（含"优化/重构/改进/集群"，以及"全黑/黑屏/卡顿/很慢/没反应/不加载"等口语化故障描述），命中 → 注入**对应子技能 SKILL.md 全文** + 强制路由宣告（`📌 路由宣告: {id}`）+ 强制完成清单；**首条消息未命中任何关键词时也注入一次精简路由表**（避免模型不知道路由/工具存在而退回裸 bash），后续纯问答零注入，省 token。
 - **Memory v3（7 个真实工具）**：`store-decision`（支持 `scope=global` 全局决策）/ `save-progress`（进度历史版本化，不覆盖）/ `prepare-handoff` / `restore-handoff`（`complete` 归档）/ `list-decisions`（分词模糊检索，合并项目+全局）/ `memory-doctor`（健康审计）/ `save-preference`（全局偏好）。自动维护 `.memory/`、`INDEX.md`（≤200 行硬上限）、`.gitignore`。
@@ -33,7 +34,7 @@
 |:---|:---|:---|
 | **cluster** | Agent 集群：主控统筹 + 专精模型 Subagent 并行 | 集群、多agent、并行分工 |
 | **code-migrater** | 跨语言/跨框架代码移植 | 移植、迁移、migrate |
-| **diagnose-before-fix** | Bug 修复（证据优先：基线/三档证据/探针/回归验证会失败） | 报错、不工作、崩溃、白屏、全黑、卡顿、很慢、没反应 |
+| **diagnose-before-fix** | Bug 修复（证据优先 + 方案卡门禁：未确认不改代码，禁止降级冒充修复） | 报错、不工作、崩溃、白屏、全黑、卡顿、很慢、没反应 |
 | **requirements-driven-dev** | 新功能开发（澄清 → 方案确认门禁 → 实现 → 验证，`rdd-phase` 状态机） | 添加、新增、实现 |
 | **project-docs** | 项目知识中枢（15个MCP代码感知工具） | 文档、规范、ADR、API、路由 |
 | **memory-skill** | 决策记忆、进度保存、跨会话恢复、记忆审计 | 记住这个、记住我的、保存进度、换会话、有哪些决策、健康审计 |

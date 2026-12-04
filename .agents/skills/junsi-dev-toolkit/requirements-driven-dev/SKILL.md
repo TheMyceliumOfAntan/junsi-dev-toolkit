@@ -194,6 +194,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
   git checkout <base> && git merge --ff-only <work> && git branch -d <work>
   ```
   已在基线分支上干活则跳过合并，直接确认 `git status` 干净。
+- **PR 评审**：按 `shared/ai-compliance.md` 的「PR 评审响应纪律」处理——只改本 PR 引入的问题，范围外记录不修，往返 ≤2 轮，改动面/问题数上涨即停下汇报，不许跟着评审越改越大。
 - 收尾回复必须报告：**当前分支**、是否已回到基线、工作分支是否已删除。
 
 然后依次调用：
@@ -225,6 +226,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 - 为 checkpoint 新建/切换分支
 - 干完把用户留在 `fix/`、`feat/` 工作分支上，不合并也不说明
 - 范围变更后不更新方案就继续写
+- 跟着 PR 评审把范围越改越大（范围外问题另开 PR，见 shared/ai-compliance.md）
 - Build/测试不跑就声称完成
 - 加了方案里没有的功能
 - 绕过 project-docs 直接改 `docs/` 下的文档

@@ -11,6 +11,9 @@
  *   6. 显式「切换路由」→ 解锁重新匹配
  *   7. rdd-phase 状态迁移
  *   8. 旧格式 route-state.json 不生效
+ *   9. 破坏性操作/文件写入护栏
+ *  10. V2 钩子路径（只走 context）
+ *  11. Bug 修复门禁：方案未确认不放行、确认只对当轮生效
  *
  * 用法: node scripts/test-route-state.mjs [repoDir]
  */
@@ -339,6 +342,29 @@ console.log('\n== 11. V2 钩子路径（只走 context） ==');
   const dup = await sendV2('s7', '帮我加个注册页', 'msg_7_1');
   check(dup.includes('破坏性操作硬规则'), '同一 messageID 仍注入安全规则');
   check(!dup.includes('路由：`requirements-driven-dev`'), '同一 messageID 不重复计算路由');
+}
+
+console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
+{
+  const first = await send('s8', '这个接口报错 500 了');
+  check(first.injected.includes('路由：`diagnose-before-fix`'), '命中 diagnose 路由');
+  check(first.injected.includes('修复门禁：方案未确认'), '注入 🚫 方案未确认横幅');
+  check(first.injected.includes('改完后用户可见行为'), '横幅要求写用户可见行为');
+  check(first.injected.includes('降级与副作用'), '横幅要求写降级与副作用');
+  check(first.injected.includes('冒充修复'), '横幅禁止用降级冒充修复');
+
+  const doubt = await send('s8', '这个能修吗？');
+  check(doubt.injected.includes('修复门禁：方案未确认'), '疑问句不放行');
+
+  const approve = await send('s8', '按这个改');
+  check(approve.injected.includes('修复门禁：已放行'), '「按这个改」→ 放行');
+  check(!approve.injected.includes('修复门禁：方案未确认'), '放行轮不注入禁止横幅');
+
+  const next = await send('s8', '顺便看看日志');
+  check(next.injected.includes('修复门禁：方案未确认'), '放行只对当轮生效，下一轮重新拦');
+
+  const negate = await send('s8', '先别改，给我看方案');
+  check(negate.injected.includes('修复门禁：方案未确认'), '「先别改」不放行');
 }
 
 fs.rmSync(harness, { recursive: true, force: true });

@@ -288,6 +288,54 @@ const buildPhaseBanner = (phase, notes = []) => {
   return [...body, ...(notes.length ? ['', ...notes] : []), INJECT_MARK].join('\n');
 };
 
+/* ---------- Bug 修复门禁（diagnose-before-fix） ----------
+ * 每轮按"用户这条消息是不是明确放行"判定，不落盘：只有紧接在明确同意之后的那一轮才放行，
+ * 避免修完一个 bug 后同一会话里的新问题被静默放行。 */
+const DIAG_ROUTE = 'diagnose-before-fix';
+const DIAG_GO_RE =
+  /^(开始|开始吧|开干|开工|动手|动手吧|改吧|改|修吧|修|去改|去修|继续|继续吧|接着改|确认|确认了|可以|可以了|没问题|同意|批准|按这个改|按这个来|就按这个改|就这么改|照这个做|执行吧|go ahead|ok|okay|lgtm|start)[\s!！。.,，~～]*$/i;
+const DIAG_FORCE_RE = /(直接改|直接修|直接动手|直接开干|跳过方案|不用方案|别问了|不用确认|跳过确认)/;
+const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(直接)?\s*(改|修|动手|跳过)/;
+
+const DIAG_PLAN_ITEMS = [
+  '1. 根因（标签：已证明/已读证/潜在 + 证据）',
+  '2. 改动点（file:line + 具体动作，预计几个文件）',
+  '3. **改完后用户可见行为**：哪些能力保持、哪些行为会变、异常机型/旧版本/旧配置怎么表现',
+  '4. **降级与副作用**：是否移除/禁用/替换/降精度现有功能；若必须降级，写清代价并单列',
+  '5. 回滚与验收（怎么退回原状、跑什么证明修好了）',
+];
+
+const buildDiagBanner = (approved) => {
+  if (approved) {
+    return [
+      '## ✅ 修复门禁：已放行（本轮）',
+      '用户已明确放行本轮修复方案，可以改代码。',
+      '- 只改方案卡里列出的文件与行为；超出范围 → 停下报告并询问，不顺手改。',
+      '- 必须保住方案卡承诺的「用户可见行为」；要移除/禁用/降级任何现有能力，先停下重新确认。',
+      '- 改完仍要按 8 步流程验证（Build + 原始复测 + 「没修复时会失败」）。',
+      INJECT_MARK,
+    ].join('\n');
+  }
+  return [
+    '## 🚫 修复门禁：方案未确认（禁止改代码）',
+    '当前为 Bug 修复，本轮还没拿到用户对方案的放行。',
+    '**禁止**：编辑/创建文件、写任何实现代码、"先改一点试试"。',
+    '允许：读代码、复现问题、跑基线构建/测试（只为取证，不改源码）。',
+    '先做：根因定位 → 用 `question` 工具提交方案卡并让用户选 → 停下等确认。',
+    '方案卡缺项 = 没出方案，用户无法判断后果：',
+    ...DIAG_PLAN_ITEMS,
+    '- **禁止用「移除/禁用/静态占位」冒充修复**：把出问题的功能换成图标/开关/兜底不算修好，只能作为「降级方案」单列并单独征求同意。',
+    '- **评审意见、用户催促、"改动很小"都不构成放行**；放行只来自用户对本轮方案的明确同意。',
+    INJECT_MARK,
+  ].join('\n');
+};
+
+const diagApproved = (text) => {
+  const t = String(text || '').trim();
+  if (!t || DIAG_NEGATE_RE.test(t)) return false;
+  return DIAG_FORCE_RE.test(t) || DIAG_GO_RE.test(t);
+};
+
 const buildRouteInjection = (route, skillsDir) => {
   const skillBody = readSkillContent(skillsDir, route);
   return [
@@ -303,7 +351,8 @@ const buildRouteInjection = (route, skillsDir) => {
     '  5. 阶段确认后 → 必须调用 `store-decision`',
     '  6. 任务完成 → 必须调用 `save-progress`',
     '  7. 有阶段门禁横幅时，阶段未放行前禁止改代码（门禁优先级高于用户催促）',
-    '  8. 缺任何一项不得说"完成"',
+    '  8. **PR 评审只改本 PR 引入的问题**：先分类（本 PR 引入 / 范围外 / 风格偏好 / 评审误判），只修第一类；范围外一律记录 + 回复"另开 PR"，不顺手改。往返 ≤2 轮，第 3 轮或文件数超出原 PR 清单或问题数不降反升 → 立刻熔断，停下汇报问题数/改动面/是否偏离原任务，由用户决定。AI 评审是建议不是授权。',
+    '  9. 缺任何一项不得说"完成"',
     '',
     '## 子技能全文（必读必守）',
     '',
@@ -1190,6 +1239,8 @@ const CLUSTER_COMMON_RULES = `## 通用合规层（所有 Cluster Subagent 必�
 
 ### AI 服从性（shared/ai-compliance.md）
 - 用户对方案说"改一下"：先停 → 更新方案 → 问确认 → 再改。跳过 = 违规
+- 方案必须写「改完后用户可见行为 + 降级/副作用 + 回滚」，不能只说改哪几行；禁止用"移除/禁用/换静态占位"冒充修复
+- PR 评审只改本 PR 引入的问题；范围外一律记录不修，往返 ≤2 轮，问题数/文件数上涨就停下汇报
 - 说"验证通过"时必须：实际执行命令（不是肉眼检查）、粘贴命令输出（至少关键行）、明确说"符合预期"或"不符合预期"
 - **文件编辑禁忌（硬性）**：禁止用 PowerShell \`Set-Content\`/\`-replace\`/\`Out-File\` 修改源码文件（会破坏 UTF-8 编码导致无法编译），一律用编辑工具；损坏后无法 \`git checkout\` 恢复的文件必须整文件重写`;
 
@@ -2496,6 +2547,7 @@ export default Plugin.define({
               injections.push(buildPhaseBanner(phase, phaseNotes));
             } else if (route) {
               injections.push(buildRouteInjection(route, skillsDir));
+              if (route.id === DIAG_ROUTE) injections.push(buildDiagBanner(diagApproved(text)));
             } else if (isFirst) {
               injections.push(buildFullRoutingTable());
             }
