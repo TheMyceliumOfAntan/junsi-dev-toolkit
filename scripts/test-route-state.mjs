@@ -255,6 +255,8 @@ console.log('\n== 8. rdd-phase 状态迁移 ==');
   check(injected.includes(`当前分支：\`${branchName}\``), 'VERIFY 横幅显示当前分支');
   check(injected.includes('playwright'), 'VERIFY 横幅要求 UI 用 playwright 实际页面验证');
   check(injected.includes('原始场景没复测'), 'VERIFY 横幅要求原始场景复测');
+  check(injected.includes('filtered out'), 'VERIFY 横幅说明被过滤的测试不算跑过');
+  check(injected.includes('flaky'), 'VERIFY 横幅要求报告 flaky');
 }
 
 console.log('\n== 9. 旧格式 route-state.json 不生效 ==');
@@ -366,6 +368,7 @@ console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
   check(!approve.injected.includes('修复门禁：方案未确认'), '放行轮不注入禁止横幅');
   check(approve.injected.includes('原始复测'), '放行横幅要求原始复测');
   check(approve.injected.includes('playwright'), '放行横幅点明 UI 用 playwright 验证');
+  check(approve.injected.includes('flaky'), '放行横幅要求报告 flaky');
 
   const next = await send('s8', '顺便看看日志');
   check(next.injected.includes('修复门禁：方案未确认'), '放行只对当轮生效，下一轮重新拦');

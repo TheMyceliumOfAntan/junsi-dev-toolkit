@@ -171,6 +171,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 - Lint / Typecheck / Build / 现有测试，全部实际执行并**粘贴关键输出**。
 - `编译通过 ≠ 代码能跑`，`grep/阅读 ≠ 验证`。
 - **按变更类型补验证**（见 `shared/ai-compliance.md`「验证必须匹配变更类型」）：UI/样式/交互/媒体必须用 playwright 打开本地页面（或 CDP 连真实应用）按用户路径操作，粘截图 + console + network；API 变更实际请求；桌面端启动真实应用。**`pnpm verify` / 单测 / 编译 / lint 都不能替代 UI/交互验收**。
+- 被过滤的测试（`filtered out`）不算跑过；第一次 FAILED 重跑 PASS 是 flaky 要报；`clippy`/build 报错 = 未通过。
 
 ### 3.2 提议并执行测试场景
 正常 / 边界 / 异常各至少一条，写明输入与预期，实际跑或给出可执行命令。**UI 场景必须真的在页面上点**（playwright），不是只写"建议测试"。跑不了（缺环境/账号/设备）→ 明说未验证及缺什么，不许当作通过。
@@ -212,6 +213,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 - [ ] 已回到基线分支（PR 合并后切回并 pull / 本地 merge 回 main），工作分支已删除或已说明未合并原因
 - [ ] Lint / Typecheck / Build 实际运行通过（粘贴输出）
 - [ ] 现有测试全部通过（粘贴输出）
+- [ ] 全量测试跑过（不是 filtered 子集）；flaky、重跑、构建/clippy 失败都如实报告
 - [ ] 验证层级与变更类型匹配（UI/交互/媒体已用 playwright 实际页面操作，粘截图 + console），没有用单测冒充
 - [ ] 测试场景已提议并验证
 - [ ] 影响分析已执行
