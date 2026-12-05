@@ -170,7 +170,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
 ### 3.1 质量门禁 —— 实际运行，不是肉眼检查
 - Lint / Typecheck / Build / 现有测试，全部实际执行并**粘贴关键输出**。
 - `编译通过 ≠ 代码能跑`，`grep/阅读 ≠ 验证`。
-- **按变更类型补验证**（见 `shared/ai-compliance.md`「验证必须匹配变更类型」）：UI/样式/交互/媒体必须用 playwright 打开实际页面按用户路径操作，粘截图 + console + network；API 变更实际请求；桌面端启动真实应用。**单测通过不能替代 UI/交互验收**。
+- **按变更类型补验证**（见 `shared/ai-compliance.md`「验证必须匹配变更类型」）：UI/样式/交互/媒体必须用 playwright 打开本地页面（或 CDP 连真实应用）按用户路径操作，粘截图 + console + network；API 变更实际请求；桌面端启动真实应用。**`pnpm verify` / 单测 / 编译 / lint 都不能替代 UI/交互验收**。
 
 ### 3.2 提议并执行测试场景
 正常 / 边界 / 异常各至少一条，写明输入与预期，实际跑或给出可执行命令。**UI 场景必须真的在页面上点**（playwright），不是只写"建议测试"。跑不了（缺环境/账号/设备）→ 明说未验证及缺什么，不许当作通过。
@@ -195,7 +195,7 @@ git add -A && git -c commit.gpgsign=false commit -m "checkpoint: <功能名> 实
   git checkout <base> && git merge --ff-only <work> && git branch -d <work>
   ```
   已在基线分支上干活则跳过合并，直接确认 `git status` 干净。
-- **PR 评审**：按 `shared/ai-compliance.md` 的「PR 评审响应纪律」处理——只改本 PR 引入的问题，范围外记录不修，往返 ≤2 轮，改动面/问题数上涨即停下汇报，不许跟着评审越改越大。
+- **PR 评审**：按 `shared/ai-compliance.md` 的「PR 评审响应纪律」处理——先分类表、等用户确认，再只改本 PR 引入的问题；范围外记录不修，往返 ≤2 轮，改动面/问题数上涨即停下汇报。**未确认前插件会直接拦截写入工具。**
 - 收尾回复必须报告：**当前分支**、是否已回到基线、工作分支是否已删除。
 
 然后依次调用：

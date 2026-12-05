@@ -278,7 +278,7 @@ const RDD_PHASE_BANNER = {
   verify: [
     '## ✅ 阶段门禁：VERIFY（收尾验证）',
     '只做验证与收尾：lint/typecheck/build/test 实际运行并粘贴输出，影响分析，意图逐条比对。',
-    '**验证按变更类型**：UI/交互/样式/媒体问题必须用 playwright 打开实际页面按用户路径操作（截图 + console + network），单测/编译通过不算验过；原始场景没复测 = 没完成。',
+    '**验证按变更类型**：UI/交互/样式/媒体问题必须用 playwright 打开本地页面（或 CDP 连真实应用）按用户路径操作（截图 + console + network）；`pnpm verify` / 单测 / 编译 / lint 都不算 UI 验证；原始场景没复测 = 没完成。',
     '跑不了（缺环境/账号/设备）→ 明说未验证及缺什么，不许说"做完了"，不许提 PR。',
     '**禁止**新增功能。全部通过 → `store-decision`（如涉及选型）→ project-docs 写回 → `save-progress`。',
     '- **收尾分支纪律**：完成后必须回到基线分支，不得把用户留在 fix/feat 工作分支上（详见下方分支信息）。',
@@ -297,7 +297,8 @@ const DIAG_ROUTE = 'diagnose-before-fix';
 const DIAG_GO_RE =
   /^(开始|开始吧|开干|开工|动手|动手吧|改吧|改|修吧|修|去改|去修|继续|继续吧|接着改|确认|确认了|可以|可以了|没问题|同意|批准|按这个改|按这个来|就按这个改|就这么改|照这个做|执行吧|go ahead|ok|okay|lgtm|start)[\s!！。.,，~～]*$/i;
 const DIAG_FORCE_RE = /(直接改|直接修|直接动手|直接开干|跳过方案|不用方案|别问了|不用确认|跳过确认)/;
-const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(直接)?\s*(改|修|动手|跳过)/;
+const DIAG_APPROVE_EXTRA_RE = /(都改|全改|照这个改|按这个方案|按这个表|按分类|只改第|就改第)/;
+const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(都|全|直接|乱)?\s*(改|修|动手|跳过)/;
 
 const DIAG_PLAN_ITEMS = [
   '1. 根因（标签：已证明/已读证/潜在 + 证据）',
@@ -314,7 +315,7 @@ const buildDiagBanner = (approved) => {
       '用户已明确放行本轮修复方案，可以改代码。',
       '- 只改方案卡里列出的文件与行为；超出范围 → 停下报告并询问，不顺手改。',
       '- 必须保住方案卡承诺的「用户可见行为」；要移除/禁用/降级任何现有能力，先停下重新确认。',
-      '- 改完必须做**原始复测**：UI/交互/样式/媒体问题用 playwright 实际打开页面点一遍（截图 + console + network），单测/编译通过不算验收。',
+      '- 改完必须做**原始复测**：UI/交互/样式/媒体问题用 playwright 打开本地页面（或 CDP 连真实应用）点一遍，粘截图 + console + network；`pnpm verify` / 单测 / 编译 / lint 都不算 UI 验证。',
       '- 改完仍要按 8 步流程验证（Build + 原始复测 + 「没修复时会失败」）。',
       INJECT_MARK,
     ].join('\n');
@@ -322,9 +323,10 @@ const buildDiagBanner = (approved) => {
   return [
     '## 🚫 修复门禁：方案未确认（禁止改代码）',
     '当前为 Bug 修复，本轮还没拿到用户对方案的放行。',
-    '**禁止**：编辑/创建文件、写任何实现代码、"先改一点试试"。',
+    '**禁止**：编辑/创建文件、写任何实现代码、"先改一点试试"。**写文件会被插件直接拦截。**',
     '允许：读代码、复现问题、跑基线构建/测试（只为取证，不改源码）。',
-    '先做：根因定位 → 用 `question` 工具提交方案卡并让用户选 → 停下等确认。',
+    '先复现：用户口述的问题不是根因。打开页面 / 跑命令 / 看日志 / console / network / 截图，把现象变成证据再谈方案。',
+    '先做：根因定位 → 用 `question` 工具提交方案卡并让用户选 → **停下等确认**。提问后直接改文件 = 违规。',
     '方案卡缺项 = 没出方案，用户无法判断后果：',
     ...DIAG_PLAN_ITEMS,
     '- **禁止用「移除/禁用/静态占位」冒充修复**：把出问题的功能换成图标/开关/兜底不算修好，只能作为「降级方案」单列并单独征求同意。',
@@ -336,8 +338,46 @@ const buildDiagBanner = (approved) => {
 const diagApproved = (text) => {
   const t = String(text || '').trim();
   if (!t || DIAG_NEGATE_RE.test(t)) return false;
-  return DIAG_FORCE_RE.test(t) || DIAG_GO_RE.test(t);
+  return DIAG_FORCE_RE.test(t) || DIAG_APPROVE_EXTRA_RE.test(t) || DIAG_GO_RE.test(t);
 };
+
+/* ---------- PR 评审门禁 ----------
+ * 评审（尤其 AI 评审）不是授权。命中评审意图的那一轮禁止改代码，必须先分类并停下等确认。
+ * 状态按会话存在内存里，供 execute.before 硬拦截写入工具。 */
+const PR_REVIEW_RE =
+  /((pr|pull\s*request)[\s\S]{0,16}(审查|评审|review|意见|评论|comments?))|((审查|评审|review)[\s\S]{0,16}(意见|评论|comments?))|(处理|响应|跟进)[\s\S]{0,12}(pr|pull\s*request)/i;
+
+/* 允许写文件/改代码的工具名（OpenCode 各版本命名不同，全部列上） */
+const WRITE_TOOLS = new Set(['edit', 'write', 'patch', 'apply_patch', 'multiedit', 'multi_edit', 'str_replace_editor']);
+
+/* sessionID → 本轮门禁状态 { blocked, reason } */
+const turnGates = new Map();
+
+const buildPrReviewBanner = (approved) => {
+  if (approved) {
+    return [
+      '## ✅ PR 评审门禁：本轮已放行',
+      '用户已确认你的分类/处理方案，可以按方案改代码。',
+      '- 只改分类表里「本 PR 引入且阻断合并」的项；范围外一律记录 + 回复另开 PR。',
+      '- 安全类意见先过威胁模型：本地桌面应用（Tauri/Electron）没有远程输入面时，XSS/注入类意见直接驳回，**不许把功能降级**（HTML→纯文本、禁用渲染）当修复。',
+      '- 往返 >2 轮或文件数/问题数上涨 → 停下汇报，不再跟。',
+      INJECT_MARK,
+    ].join('\n');
+  }
+  return [
+    '## 🚫 PR 评审门禁：先分类，等确认（禁止改代码）',
+    '你正在处理 PR 评审意见。评审（尤其 AI 评审）是**建议**，不是需求，更不是授权。',
+    '**本轮禁止**：编辑/创建文件、按评审意见直接改代码。',
+    '先输出分类表并停下，等用户确认：',
+    '| # | 评审意见 | 分类（本PR引入/范围外/风格/误判） | 依据（提交/行 diff） | 处理（改/记录/驳回） |',
+    '- 只改「本 PR 引入且阻断合并」的；范围外 → 回复另开 PR，不改。',
+    '- **安全类意见先做威胁模型校验**：攻击面、输入来源、运行环境。本地 Tauri/桌面应用没有远程输入面 → 驳回；**禁止把渲染/功能降级（HTML→纯文本、禁用渲染）当安全修复**。',
+    '- 往返 >2 轮、文件数超原 PR 清单、问题数不降反升 → 停手汇报，由用户决定。',
+    '- 用户回「按这个改」才放行；「评审说了」不构成放行。',
+    INJECT_MARK,
+  ].join('\n');
+};
+
 
 const buildRouteInjection = (route, skillsDir) => {
   const skillBody = readSkillContent(skillsDir, route);
@@ -354,8 +394,8 @@ const buildRouteInjection = (route, skillsDir) => {
     '  5. 阶段确认后 → 必须调用 `store-decision`',
     '  6. 任务完成 → 必须调用 `save-progress`',
     '  7. 有阶段门禁横幅时，阶段未放行前禁止改代码（门禁优先级高于用户催促）',
-    '  8. **PR 评审只改本 PR 引入的问题**：先分类（本 PR 引入 / 范围外 / 风格偏好 / 评审误判），只修第一类；范围外一律记录 + 回复"另开 PR"，不顺手改。往返 ≤2 轮，第 3 轮或文件数超出原 PR 清单或问题数不降反升 → 立刻熔断，停下汇报问题数/改动面/是否偏离原任务，由用户决定。AI 评审是建议不是授权。',
-    '  9. **验证按变更类型**：UI/交互/样式/媒体问题必须用 playwright 打开实际页面按用户路径操作（截图 + console + network），单测/编译通过不算验过；原始场景没复测 = 没完成；跑不了就明说未验证，不许提 PR 说改好了。',
+    '  8. **PR 评审只改本 PR 引入的问题**：先输出分类表（本 PR 引入 / 范围外 / 风格 / 误判）并停下等确认；范围外一律记录 + 回复"另开 PR"，不顺手改。安全类意见先过威胁模型（攻击面/输入来源/运行环境），本地桌面应用无远程输入面 → 驳回；禁止把 HTML→纯文本这类功能降级当安全修复。往返 ≤2 轮，文件数/问题数上涨 → 熔断汇报。AI 评审是建议不是授权。',
+    '  9. **先复现再改，验证按变更类型**：口述问题不是根因，先打开页面/跑命令/看日志把现象变成证据。UI/交互/样式/媒体问题必须用 playwright 打开本地页面（或 CDP 连真实应用）按用户路径操作（截图 + console + network）；`pnpm verify` / 单测 / 编译 / lint 都不算 UI 验证。原始场景没复测 = 没完成；跑不了就明说未验证，不许提 PR 说改好了。',
     '  10. 缺任何一项不得说"完成"',
     '',
     '## 子技能全文（必读必守）',
@@ -1245,8 +1285,8 @@ const CLUSTER_COMMON_RULES = `## 通用合规层（所有 Cluster Subagent 必�
 ### AI 服从性（shared/ai-compliance.md）
 - 用户对方案说"改一下"：先停 → 更新方案 → 问确认 → 再改。跳过 = 违规
 - 方案必须写「改完后用户可见行为 + 降级/副作用 + 回滚」，不能只说改哪几行；禁止用"移除/禁用/换静态占位"冒充修复
-- 验证必须匹配变更类型：UI/交互/媒体问题用 playwright 实际打开页面操作（截图 + console），单测/编译通过不算验过；原始场景没复测 = 没完成
-- PR 评审只改本 PR 引入的问题；范围外一律记录不修，往返 ≤2 轮，问题数/文件数上涨就停下汇报
+- 验证必须匹配变更类型：UI/交互/媒体问题用 playwright 打开本地页面（或 CDP）操作（截图 + console），\`pnpm verify\`/单测/编译/lint 都不算 UI 验证；原始场景没复测 = 没完成；口述问题先复现再改
+- PR 评审只改本 PR 引入的问题；范围外一律记录不修，往返 ≤2 轮，问题数/文件数上涨就停下汇报；安全意见先过威胁模型，本地应用无远程输入面就驳回，禁止把功能降级当安全修复
 - 说"验证通过"时必须：实际执行命令（不是肉眼检查）、粘贴命令输出（至少关键行）、明确说"符合预期"或"不符合预期"
 - **文件编辑禁忌（硬性）**：禁止用 PowerShell \`Set-Content\`/\`-replace\`/\`Out-File\` 修改源码文件（会破坏 UTF-8 编码导致无法编译），一律用编辑工具；损坏后无法 \`git checkout\` 恢复的文件必须整文件重写`;
 
@@ -2472,9 +2512,13 @@ export default Plugin.define({
         const phaseNotes = [];
         if (exclusive) {
           clearRouteState(projectDir);
+          turnGates.delete(sid);
         } else {
           lastActiveSession = sid;
-          if (wantsToolkit) clearRouteState(projectDir);
+          if (wantsToolkit) {
+            clearRouteState(projectDir);
+            turnGates.delete(sid);
+          }
           // 显式"切换路由"：只解锁本会话，随后重新匹配
           if (wantsSwitch) clearRouteState(projectDir, sid);
 
@@ -2557,6 +2601,20 @@ export default Plugin.define({
             } else if (isFirst) {
               injections.push(buildFullRoutingTable());
             }
+
+            /* 修复/评审门禁 → 供 execute.before 硬拦截写入工具 */
+            const prReview = PR_REVIEW_RE.test(text);
+            const gateApproved = diagApproved(text);
+            const diagBlocked = Boolean(route && route.id === DIAG_ROUTE && !gateApproved);
+            turnGates.set(sid, {
+              blocked: diagBlocked || (prReview && !gateApproved),
+              reason: prReview
+                ? 'PR 评审未分类确认'
+                : diagBlocked
+                  ? 'Bug 修复方案未确认'
+                  : '',
+            });
+            if (prReview) injections.push(buildPrReviewBanner(gateApproved));
           }
         }
 
@@ -2701,6 +2759,15 @@ export default Plugin.define({
     /* ---- 5b. 命令级护栏：递归删除主目录/受保护目录直接拦截 ---- */
     try {
       await ctx.tool.hook('execute.before', (event) => {
+        const sid = (event && event.sessionID) || lastActiveSession;
+        const gate = sid ? turnGates.get(sid) : null;
+        const toolName = String((event && event.tool) || '').toLowerCase();
+        if (gate && gate.blocked && WRITE_TOOLS.has(toolName)) {
+          throw new Error(
+            `[junsi-dev-toolkit 门禁] ${gate.reason}：已拦截写入工具 ${toolName}。` +
+              '必须先输出完整方案卡（或评审分类表）并停下，等用户明确回「按这个改」再动手；问完问题直接改文件同样违规。'
+          );
+        }
         const hit = detectDangerousCommand(event && event.tool, event && event.input);
         if (hit) {
           throw new Error(

@@ -14,6 +14,7 @@
  *   9. 破坏性操作/文件写入护栏
  *  10. V2 钩子路径（只走 context）
  *  11. Bug 修复门禁：方案未确认不放行、确认只对当轮生效
+ *  12. 硬门禁：未确认禁止写文件 + PR 评审先分类（execute.before 拦截）
  *
  * 用法: node scripts/test-route-state.mjs [repoDir]
  */
@@ -371,6 +372,42 @@ console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
 
   const negate = await send('s8', '先别改，给我看方案');
   check(negate.injected.includes('修复门禁：方案未确认'), '「先别改」不放行');
+}
+
+console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 ==');
+{
+  const guard = hooks.get('execute.before');
+  const tryTool = async (sid, tool) => {
+    try {
+      await guard({ sessionID: sid, tool, input: { filePath: 'x.ts', content: '' } });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const bug = await send('s9', '这个页面点击按钮崩溃了');
+  check(bug.injected.includes('修复门禁：方案未确认'), '未确认注入修复门禁横幅');
+  check(await tryTool('s9', 'edit'), '未确认时拦截 edit');
+  check(await tryTool('s9', 'write'), '未确认时拦截 write');
+  check(await tryTool('s9', 'apply_patch'), '未确认时拦截 apply_patch');
+  check(!(await tryTool('s9', 'bash')), '不拦截 bash（只读取证可用）');
+
+  await send('s9', '按这个改');
+  check(!(await tryTool('s9', 'edit')), '修复方案确认后放行 edit');
+
+  const pr = await send('s10', '处理 PR 审查意见');
+  check(pr.injected.includes('PR 评审门禁'), '注入 PR 评审门禁横幅');
+  check(pr.injected.includes('威胁模型'), 'PR 门禁要求安全意见过威胁模型');
+  check(pr.injected.includes('HTML'), 'PR 门禁禁止 HTML→纯文本降级');
+  check(await tryTool('s10', 'edit'), 'PR 评审未确认时拦截 edit');
+
+  await send('s10', '按这个改');
+  check(!(await tryTool('s10', 'edit')), 'PR 评审确认后放行 edit');
+
+  await send('s11', '加个搜索功能');
+  await send('s11', '开始');
+  check(!(await tryTool('s11', 'edit')), 'RDD implement 阶段不误拦');
 }
 
 fs.rmSync(harness, { recursive: true, force: true });
