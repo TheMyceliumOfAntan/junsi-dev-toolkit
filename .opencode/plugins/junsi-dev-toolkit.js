@@ -299,7 +299,11 @@ const DIAG_GO_RE =
   /^(开始|开始吧|开干|开工|动手|动手吧|改吧|改|修吧|修|去改|去修|继续|继续吧|接着改|确认|确认了|可以|可以了|没问题|同意|批准|按这个改|按这个来|就按这个改|就这么改|照这个做|执行吧|go ahead|ok|okay|lgtm|start)[\s!！。.,，~～]*$/i;
 const DIAG_FORCE_RE = /(直接改|直接修|直接动手|直接开干|跳过方案|不用方案|别问了|不用确认|跳过确认)/;
 const DIAG_APPROVE_EXTRA_RE = /(都改|全改|照这个改|按这个方案|按这个表|按分类|只改第|就改第)/;
-const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(都|全|直接|乱)?\s*(改|修|动手|跳过)/;
+const DIAG_INLINE_APPROVE_RE = /(改吧|修吧|开始改|继续改|继续修|接着改|按这个改|照这个改|就按这个)/;
+/* Bug 报告/修复意图：不依赖当前路由锁，锁在 RDD 时同样要过修复门禁 */
+const DIAG_INTENT_RE =
+  /(报错|不对|不工作|返回错误|空列表|崩溃|白屏|全黑|黑屏|花屏|卡顿|很卡|变卡|很慢|太慢|变慢|卡住|没响应|失效|没生效|不生效|没反应|无反应|不加载|加载不出来|显示异常|有问题|bug|异常|闪退|错位|重叠|闪烁|看不清|样式|布局|按钮|点击|拖动|掉帧|模糊|截断|溢出|没对齐|修一下|修下|改一下|改下)/i;
+const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(都|全|直接|乱|继续|再)?\s*(改|修|动手|跳过)/;
 
 const DIAG_PLAN_ITEMS = [
   '1. 根因（标签：已证明/已读证/潜在 + 证据）',
@@ -312,7 +316,7 @@ const DIAG_PLAN_ITEMS = [
 const buildDiagBanner = (approved) => {
   if (approved) {
     return [
-      '## ✅ 修复门禁：已放行（本轮）',
+      '## ✅ 修复门禁：已放行（本轮）' + PLUGIN_STAMP,
       '用户已明确放行本轮修复方案，可以改代码。',
       '- 只改方案卡里列出的文件与行为；超出范围 → 停下报告并询问，不顺手改。',
       '- 必须保住方案卡承诺的「用户可见行为」；要移除/禁用/降级任何现有能力，先停下重新确认。',
@@ -323,7 +327,7 @@ const buildDiagBanner = (approved) => {
     ].join('\n');
   }
   return [
-    '## 🚫 修复门禁：方案未确认（禁止改代码）',
+    '## 🚫 修复门禁：方案未确认（禁止改代码）' + PLUGIN_STAMP,
     '当前为 Bug 修复，本轮还没拿到用户对方案的放行。',
     '**禁止**：编辑/创建文件、写任何实现代码、"先改一点试试"。**写文件会被插件直接拦截。**',
     '允许：读代码、复现问题、跑基线构建/测试（只为取证，不改源码）。',
@@ -332,16 +336,32 @@ const buildDiagBanner = (approved) => {
     '方案卡缺项 = 没出方案，用户无法判断后果：',
     ...DIAG_PLAN_ITEMS,
     '- **禁止用「移除/禁用/静态占位」冒充修复**：把出问题的功能换成图标/开关/兜底不算修好，只能作为「降级方案」单列并单独征求同意。',
-    '- **评审意见、用户催促、"改动很小"都不构成放行**；放行只来自用户对本轮方案的明确同意。',
+    '- **评审意见、用户催促、"改动很小"都不构成放行**；放行只来自用户对本轮方案的明确同意（「开始」「改吧」「按这个改」均可，后面跟环境信息不影响识别）。',
     INJECT_MARK,
   ].join('\n');
+};
+
+/* 放行口令可以出现在任意一行，或消息开头（第三方调用方常把环境信息追加在后面）。
+ * 只认「整行就是口令」或「第一段第一个短句就是口令」，避免把正文里的引述当成放行。 */
+const approvalUnit = (text) => {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (t.split('\n').some((l) => DIAG_GO_RE.test(l.trim()))) return true;
+  const firstBlock = t.split(/\n\s*\n|---+/)[0].trim();
+  const firstClause = firstBlock.split(/[。！？!?；;，,]/)[0].trim();
+  if (DIAG_GO_RE.test(firstClause)) return true;
+  const firstToken = firstClause.split(/\s+/)[0].trim();
+  return DIAG_GO_RE.test(firstToken);
 };
 
 const diagApproved = (text) => {
   const t = String(text || '').trim();
   if (!t || DIAG_NEGATE_RE.test(t)) return false;
-  return DIAG_FORCE_RE.test(t) || DIAG_APPROVE_EXTRA_RE.test(t) || DIAG_GO_RE.test(t);
+  return DIAG_FORCE_RE.test(t) || DIAG_APPROVE_EXTRA_RE.test(t) || DIAG_INLINE_APPROVE_RE.test(t) || approvalUnit(text);
 };
+
+/* 版本戳：让用户能在回复里直接看到新插件是否生效 */
+const PLUGIN_STAMP = '[gate-2026-12-05]';
 
 /* ---------- PR 评审门禁 ----------
  * 评审（尤其 AI 评审）不是授权。命中评审意图的那一轮禁止改代码，必须先分类并停下等确认。
@@ -358,7 +378,7 @@ const turnGates = new Map();
 const buildPrReviewBanner = (approved) => {
   if (approved) {
     return [
-      '## ✅ PR 评审门禁：本轮已放行',
+      '## ✅ PR 评审门禁：本轮已放行' + PLUGIN_STAMP,
       '用户已确认你的分类/处理方案，可以按方案改代码。',
       '- 只改分类表里「本 PR 引入且阻断合并」的项；范围外一律记录 + 回复另开 PR。',
       '- 安全类意见先过威胁模型：本地桌面应用（Tauri/Electron）没有远程输入面时，XSS/注入类意见直接驳回，**不许把功能降级**（HTML→纯文本、禁用渲染）当修复。',
@@ -389,7 +409,7 @@ const buildRouteInjection = (route, skillsDir) => {
     '## 强制路由宣告',
     `- 路由：\`${route.id}\``,
     '- 要求：',
-    `  1. 回复开头必须输出 \`📌 路由宣告: ${route.id}\`，未输出视为违规`,
+    `  1. 回复开头必须输出 \`📌 路由宣告: ${route.id} ${PLUGIN_STAMP}\`，未输出视为违规（这行同时是插件生效标记）`,
     `  2. 严格遵守下方子技能流程（全文已注入，无需再读文件）`,
     '  3. 动手实现/修复前先做远程更新预检（Gate 0）：`git fetch` + 查上游提交/CHANGELOG/issue，确认上游未实现/未修复才自研；已实现则提示用户改用上游，不重复造轮子',
     '  4. 涉及 API/架构/UI/行为变更 → 必须调用 project-docs 的 `update_doc`/`create_adr`，不得自己乱写文档',
@@ -2604,10 +2624,13 @@ export default Plugin.define({
               injections.push(buildFullRoutingTable());
             }
 
-            /* 修复/评审门禁 → 供 execute.before 硬拦截写入工具 */
+            /* 修复/评审门禁 → 供 execute.before 硬拦截写入工具。
+             * 修复门禁按「消息是不是 Bug 报告」触发，不依赖路由锁：会话锁在 RDD 时
+             * 用户报 UI 问题同样要先复现 + 方案卡 + 确认。 */
             const prReview = PR_REVIEW_RE.test(text);
             const gateApproved = diagApproved(text);
-            const diagBlocked = Boolean(route && route.id === DIAG_ROUTE && !gateApproved);
+            const diagIntent = DIAG_INTENT_RE.test(text);
+            const diagBlocked = diagIntent && !gateApproved;
             turnGates.set(sid, {
               blocked: diagBlocked || (prReview && !gateApproved),
               reason: prReview
@@ -2617,6 +2640,9 @@ export default Plugin.define({
                   : '',
             });
             if (prReview) injections.push(buildPrReviewBanner(gateApproved));
+            if (diagIntent && !(route && route.id === DIAG_ROUTE)) {
+              injections.push(buildDiagBanner(gateApproved));
+            }
           }
         }
 

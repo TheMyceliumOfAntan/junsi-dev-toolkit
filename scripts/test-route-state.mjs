@@ -396,8 +396,11 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   check(await tryTool('s9', 'apply_patch'), '未确认时拦截 apply_patch');
   check(!(await tryTool('s9', 'bash')), '不拦截 bash（只读取证可用）');
 
-  await send('s9', '按这个改');
-  check(!(await tryTool('s9', 'edit')), '修复方案确认后放行 edit');
+  await send('s9', '按这个改\n\nHow it got there\nworked for 5m, no changes');
+  check(!(await tryTool('s9', 'edit')), '第三方调用方追加环境信息时仍识别放行');
+
+  await send('s9', '今天几号');
+  check(!(await tryTool('s9', 'edit')), '非 Bug 消息不再卡死门禁');
 
   const pr = await send('s10', '处理 PR 审查意见');
   check(pr.injected.includes('PR 评审门禁'), '注入 PR 评审门禁横幅');
@@ -411,6 +414,16 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   await send('s11', '加个搜索功能');
   await send('s11', '开始');
   check(!(await tryTool('s11', 'edit')), 'RDD implement 阶段不误拦');
+  const uiBug = await send('s11', '这个按钮点了没反应，布局也错位了');
+  check(uiBug.injected.includes('修复门禁：方案未确认'), 'RDD 锁定时报 UI 问题也注入修复门禁');
+  check(await tryTool('s11', 'edit'), 'RDD 锁定时报 UI 问题同样拦截写文件');
+  await send('s11', '继续改吧');
+  check(!(await tryTool('s11', 'edit')), '「继续改吧」放行');
+
+  await send('s12', '页面白屏了');
+  check(await tryTool('s12', 'write'), 's12 未确认时拦截 write');
+  await send('s12', '开始 环境：HyperFrames appends this');
+  check(!(await tryTool('s12', 'edit')), '同行追加环境信息也识别放行');
 }
 
 fs.rmSync(harness, { recursive: true, force: true });
