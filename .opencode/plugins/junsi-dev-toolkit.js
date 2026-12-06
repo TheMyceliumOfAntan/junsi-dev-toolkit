@@ -357,7 +357,12 @@ const approvalUnit = (text) => {
 const diagApproved = (text) => {
   const t = String(text || '').trim();
   if (!t || DIAG_NEGATE_RE.test(t)) return false;
-  return DIAG_FORCE_RE.test(t) || DIAG_APPROVE_EXTRA_RE.test(t) || DIAG_INLINE_APPROVE_RE.test(t) || approvalUnit(text);
+  return (
+    DIAG_FORCE_RE.test(t) ||
+    DIAG_APPROVE_EXTRA_RE.test(t) ||
+    (t.length <= 40 && DIAG_INLINE_APPROVE_RE.test(t)) ||
+    approvalUnit(text)
+  );
 };
 
 /* 版本戳：让用户能在回复里直接看到新插件是否生效 */

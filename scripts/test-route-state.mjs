@@ -424,6 +424,12 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   check(await tryTool('s12', 'write'), 's12 未确认时拦截 write');
   await send('s12', '开始 环境：HyperFrames appends this');
   check(!(await tryTool('s12', 'edit')), '同行追加环境信息也识别放行');
+
+  const quoted = await send(
+    's13',
+    '页面还是白屏，我之前说过：按这个改，日志如下。' + '详细堆栈和复现步骤'.repeat(5)
+  );
+  check(await tryTool('s13', 'write'), '长消息里引用口令不误判为放行');
 }
 
 fs.rmSync(harness, { recursive: true, force: true });
