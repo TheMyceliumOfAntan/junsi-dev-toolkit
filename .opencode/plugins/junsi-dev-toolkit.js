@@ -77,9 +77,11 @@ const SAFETY_RULES = [
   '> 违反本条造成的损失不可逆（本次事故：`~/.bun`、`~/.cargo/bin`、pnpm 全局目录被删）。',
 ].join('\n');
 
-/* 命令级护栏：命中即拦截（tool.execute.before 可用时生效） */
+/* 命令级护栏：命中即拦截（tool.execute.before 可用时生效）。
+   递归标志只认明确写法：-Recurse / -r / -R / -rf / -fr / --recursive / /s。
+   不能写 -[a-zA-Z]*r[a-zA-Z]*（会把 -Force、-Filter、-ErrorAction 全当递归） */
 const DESTRUCTIVE_VERB_RE =
-  /\b(?:Remove-Item|rm|rmdir|rd|del|erase)\b[^\n]*?(?:-Recurse\b|-[a-zA-Z]*r[a-zA-Z]*(?=\s|$)|\/s\b)|\brobocopy\b[^\n]*\/MIR\b|\bmv\b[^\n]*\s-f\b/i;
+  /\b(?:Remove-Item|rm|rmdir|rd|del|erase)\b[^\n]*?(?:-Recurse\b|-{1,2}(?:[rR][fF]?|[fF][rR])\b|--recursive\b|\/s\b)|\brobocopy\b[^\n]*\/MIR\b|\bmv\b[^\n]*\s-f\b/i;
 const HOME_TARGET_RE =
   /(?:\$HOME|\$env:HOME|\$env:USERPROFILE|%USERPROFILE%|~)\s*(?:[\\/]\s*\*)?(?=[\s"';|&)]|$)|[A-Za-z]:[\\/]\s*(?=[\s"';|&)]|$)|[A-Za-z]:\\Users(?:\\[^\\\s"']*)*\s*(?=[\s"';|&)]|$)/i;
 /* 删除目标是否由变量/表达式算出（真实路径运行前不可见）。
@@ -103,6 +105,10 @@ const computedTarget = (cmd) => {
 };
 const PROTECTED_PATH_RE =
   /(?:^|[\\/\s"'=])(?:\.ssh|\.gnupg|\.config|\.cargo|\.rustup|\.bun|\.local|AppData|Program\s+Files|Windows|System32)(?:[\\/"'\s]|$)/i;
+/* opencode 自管的 worktree/tmp/snapshot 目录与系统 TEMP：在这里删东西是正常清理，不算受保护目录。
+   否则 worktree 路径里的 .local / AppData 会让每一个清理命令都被拦。 */
+const MANAGED_PATH_RE =
+  /(?:[A-Za-z]:[\\/]|\/)[^\s"';|)]*(?:\.local[\\/]share[\\/]opencode[\\/](?:worktree|tmp|snapshot)|AppData[\\/]Local[\\/]Temp)[^\s"';|)]*/gi;
 /* PowerShell 写文件：Windows PowerShell 5.1 默认 ANSI(GBK)，UTF-8 源码/文档会被写成乱码 */
 const PS_WRITE_RE =
   /\b(?:Set-Content|Out-File|Add-Content)\b[^\n;]*?\.(?:markdown|jsonc|json|mjs|cjs|tsx|jsx|html|yml|yaml|toml|scss|svelte|properties|gradle|psm1|ps1|kts|kt|ts|js|md|py|rs|css|vue|go|java|cs|cpp|hpp|sql|xml|sh|c|h)\b/i;
@@ -124,8 +130,10 @@ const detectDangerousCommand = (tool, args) => {
   if (PS_WRITE_RE.test(cmd)) return `用 PowerShell 写源码/文档（PS 5.1 默认 GBK，UTF-8 中文会乱码）：${cmd.slice(0, 200)}`;
   if (!DESTRUCTIVE_VERB_RE.test(cmd)) return null;
   if (computedTarget(cmd)) return `删除目标由变量/表达式计算，无法确认真实路径：${cmd.slice(0, 200)}`;
-  if (HOME_TARGET_RE.test(cmd)) return `目标命中用户主目录/盘根：${cmd.slice(0, 200)}`;
-  if (PROTECTED_PATH_RE.test(cmd)) return `目标命中受保护目录：${cmd.slice(0, 200)}`;
+  // 自管目录（worktree/tmp/snapshot、系统 TEMP）先从路径判断里摘出去
+  const managed = cmd.replace(MANAGED_PATH_RE, ' ');
+  if (HOME_TARGET_RE.test(managed)) return `目标命中用户主目录/盘根：${cmd.slice(0, 200)}`;
+  if (PROTECTED_PATH_RE.test(managed)) return `目标命中受保护目录：${cmd.slice(0, 200)}`;
   return null;
 };
 

@@ -337,6 +337,20 @@ console.log('\n== 10. 破坏性操作护栏 ==');
     '放行 WriteAllText 显式 UTF-8'
   );
   check(!(await blocked('Get-Content README.md -TotalCount 5')), '放行读取 .md');
+  check(
+    !(await blocked('cd "C:/Users/tmoam/.local/share/opencode/worktree/3b854a/x"; Remove-Item -LiteralPath "qomicex-downloader-rust" -Force')),
+    '放行 -Force（非递归）+ worktree 路径'
+  );
+  check(
+    !(await blocked('Remove-Item -Recurse -Force "C:\\Users\\tmoam\\.local\\share\\opencode\\worktree\\3b854a\\x"')),
+    '放行自管 worktree 目录下的递归删除'
+  );
+  check(
+    !(await blocked('Remove-Item -Recurse -Force "C:\\Users\\tmoam\\AppData\\Local\\Temp\\qml-shot"')),
+    '放行 TEMP 目录下的递归删除'
+  );
+  check(await blocked('Remove-Item -Recurse -Force "C:\\Users\\tmoam\\AppData\\Roaming\\x"'), '仍拦截 AppData 其它目录');
+  check(await blocked('Remove-Item -Recurse -Force C:\\Users'), '仍拦截裸 C:\\Users');
 }
 
 console.log('\n== 11. V2 钩子路径（只走 context） ==');
