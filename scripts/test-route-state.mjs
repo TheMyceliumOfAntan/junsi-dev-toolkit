@@ -143,6 +143,7 @@ const sessionState = (sid) => {
   const data = readState();
   return data && data.sessions ? data.sessions[sid] || null : null;
 };
+const resetAll = () => fs.writeFileSync(stateFile, JSON.stringify({ version: 2, sessions: {} }));
 
 const send = async (sid, text) => {
   const ev = { sessionID: sid, prompt: { text }, delivery: 'queue' };
@@ -393,6 +394,7 @@ console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
 
 console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 ==');
 {
+  resetAll();
   const guard = hooks.get('execute.before');
   const tryTool = async (sid, tool) => {
     try {
@@ -416,6 +418,7 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   await send('s9', '今天几号');
   check(!(await tryTool('s9', 'edit')), '非 Bug 消息不再卡死门禁');
 
+  resetAll();
   const pr = await send('s10', '处理 PR 审查意见');
   check(pr.injected.includes('PR 评审门禁'), '注入 PR 评审门禁横幅');
   check(pr.injected.includes('威胁模型'), 'PR 门禁要求安全意见过威胁模型');
@@ -425,6 +428,7 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   await send('s10', '按这个改');
   check(!(await tryTool('s10', 'edit')), 'PR 评审确认后放行 edit');
 
+  resetAll();
   await send('s11', '加个搜索功能');
   await send('s11', '开始');
   check(!(await tryTool('s11', 'edit')), 'RDD implement 阶段不误拦');
@@ -434,11 +438,13 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   await send('s11', '继续改吧');
   check(!(await tryTool('s11', 'edit')), '「继续改吧」放行');
 
+  resetAll();
   await send('s12', '页面白屏了');
   check(await tryTool('s12', 'write'), 's12 未确认时拦截 write');
   await send('s12', '开始 环境：HyperFrames appends this');
   check(!(await tryTool('s12', 'edit')), '同行追加环境信息也识别放行');
 
+  resetAll();
   const quoted = await send(
     's13',
     '页面还是白屏，我之前说过：按这个改，日志如下。' + '详细堆栈和复现步骤'.repeat(5)
@@ -448,6 +454,7 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
 
 console.log('\n== 14. 批准按任务持久化 + 推送后重新确认 ==');
 {
+  resetAll();
   const guard = hooks.get('execute.before');
   const tryTool = async (sid, tool) => {
     try {
@@ -487,6 +494,7 @@ console.log('\n== 14. 批准按任务持久化 + 推送后重新确认 ==');
 
 console.log('\n== 15. 无路由命中的 Bug 报告：批准可持久化 + 无人值守 ==');
 {
+  resetAll();
   const guard = hooks.get('execute.before');
   const tryTool = async (sid, tool) => {
     try {
@@ -508,6 +516,84 @@ console.log('\n== 15. 无路由命中的 Bug 报告：批准可持久化 + 无�
 
   await send('s16', '下一个 issue：另一个页面布局错位');
   check(await tryTool('s16', 'edit'), '明确新任务才重新要求确认');
+}
+
+console.log('\n== 16. 无人值守模式（项目级，覆盖子代理会话） ==');
+{
+  resetAll();
+  const guard = hooks.get('execute.before');
+  const tryTool = async (sid, tool) => {
+    try {
+      await guard({ sessionID: sid, tool, input: { filePath: 'x.ts', content: '' } });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const after = hooks.get('execute.after');
+
+  const on = await send('s17', '开启无人值守');
+  check(on.injected.includes('无人值守模式已开启'), '开启后注入无人值守横幅');
+
+  await send('s17', '页面崩溃了');
+  check(!(await tryTool('s17', 'edit')), '无人值守下 Bug 报告不拦截');
+
+  await send('s18', '这个按钮错位了');
+  check(!(await tryTool('s18', 'edit')), '子代理会话继承无人值守');
+
+  await after({
+    sessionID: 's17',
+    tool: 'bash',
+    input: { command: 'git push origin master' },
+    status: 'completed',
+    result: {},
+  });
+  check(!(await tryTool('s17', 'edit')), '无人值守下推送后不重新要求确认');
+
+  const off = await send('s19', '关闭无人值守');
+  check(!off.injected.includes('无人值守模式已开启'), '关闭后不再注入横幅');
+
+  await send('s19', '页面崩溃了');
+  check(await tryTool('s19', 'edit'), '关闭后恢复门禁');
+}
+
+console.log('\n== 17. 任务批准项目级生效（子代理会话继承） ==');
+{
+  resetAll();
+  const guard = hooks.get('execute.before');
+  const tryTool = async (sid, tool) => {
+    try {
+      await guard({ sessionID: sid, tool, input: { filePath: 'x.ts', content: '' } });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const after = hooks.get('execute.after');
+
+  await send('s20', '页面崩溃了');
+  check(await tryTool('s20', 'edit'), '主控未批准先拦');
+
+  await send('s20', '按这个改');
+  check(!(await tryTool('s20', 'edit')), '主控批准后放行');
+
+  await send('s21', '这个按钮错位了');
+  check(!(await tryTool('s21', 'edit')), '子代理会话继承项目级批准');
+
+  await after({
+    sessionID: 's21',
+    tool: 'bash',
+    input: { command: 'git push origin master' },
+    status: 'completed',
+    result: {},
+  });
+  check(await tryTool('s21', 'edit'), 'push 后批准失效');
+
+  await send('s21', '按这个改');
+  check(!(await tryTool('s21', 'edit')), '重新批准后放行');
+
+  await send('s21', '新任务：另一个问题');
+  check(await tryTool('s21', 'edit'), '新任务清掉项目级批准');
 }
 
 fs.rmSync(harness, { recursive: true, force: true });

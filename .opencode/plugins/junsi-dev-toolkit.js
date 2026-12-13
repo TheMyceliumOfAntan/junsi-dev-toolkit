@@ -316,6 +316,11 @@ const DIAG_REVOKE_RE = /(先别|不要|别|先不|暂停|停下|停手)[\s\S]{0,
 /* 明确的新任务信号：只有这些才重置批准，贴日志/说“还是报错”不重置（长任务要能无人值守） */
 const DIAG_NEW_TASK_RE =
   /(新任务|下一个\s*(issue|问题|任务)|还有(一个|个)?\s*(别的|新)?\s*(问题|issue)|另一个\s*(问题|issue)|再修一个|换个问题|新\s*issue)/i;
+/* 项目级无人值守开关（长任务/多子代理用） */
+const AUTO_ON_RE =
+  /(开启|打开|进入|启动|切换)\s*(无人值守|自动执行|长任务|自动批准)|无人值守模式|长任务模式|别再(问我|确认)|不用再确认/;
+const AUTO_OFF_RE =
+  /(关闭|退出|结束|取消|停用)\s*(无人值守|自动执行|长任务|自动批准)|恢复确认|可以问我了/;
 
 const DIAG_PLAN_ITEMS = [
   '1. 根因（标签：已证明/已读证/潜在 + 证据）',
@@ -647,8 +652,10 @@ const setRoutePhase = (projectDir, sessionID, phase) => {
 const clearRouteState = (projectDir, sessionID) => {
   try {
     if (!sessionID) {
-      const p = routeStatePath(projectDir);
-      if (fs.existsSync(p)) fs.unlinkSync(p);
+      // 只清会话，保留项目级无人值守设置
+      const data = readRouteStateFile(projectDir);
+      data.sessions = {};
+      writeRouteStateFile(projectDir, data);
       return;
     }
     const data = readRouteStateFile(projectDir);
@@ -658,6 +665,72 @@ const clearRouteState = (projectDir, sessionID) => {
     }
   } catch {}
 };
+
+/* ---------- 项目级无人值守（覆盖所有会话，含子代理） ---------- */
+const AUTO_TTL_MS = 12 * 60 * 60 * 1000;
+
+const readAutoGate = (projectDir) => {
+  const g = readRouteStateFile(projectDir).projectGate;
+  if (!g || g.mode !== 'auto') return null;
+  if (g.until && new Date(g.until).getTime() <= Date.now()) return null;
+  return g;
+};
+
+const setAutoGate = (projectDir, on) => {
+  const data = readRouteStateFile(projectDir);
+  if (on) {
+    data.projectGate = {
+      mode: 'auto',
+      activatedAt: new Date().toISOString(),
+      until: new Date(Date.now() + AUTO_TTL_MS).toISOString(),
+    };
+  } else {
+    delete data.projectGate;
+  }
+  writeRouteStateFile(projectDir, data);
+};
+
+const buildAutoBanner = () =>
+  [
+    '## 🟢 无人值守模式已开启' + PLUGIN_STAMP,
+    '用户已授权本项目所有会话（含子代理）连续执行，直到 TA 说「关闭无人值守」。',
+    '- **不要请求确认**：方案卡照写在回复里，但不要用 question 停下，直接执行到任务完成。',
+    '- 只做当前任务清单内的事；范围外问题记录后报告，不顺手改。',
+    '- 禁止删功能/降级；构建/依赖冲突先确认前提（feature 是否启用、路径是否真的走它）。',
+    '- 每个 issue 推送/开 PR 后可以继续下一个，但不得改变任务范围。',
+    INJECT_MARK,
+  ].join('\n');
+
+/* ---------- 任务批准（项目级）：主控批准一次，子代理会话直接继承 ---------- */
+const TASK_PERMIT_MS = 4 * 60 * 60 * 1000;
+
+const readTaskPermit = (projectDir) => {
+  const p = readRouteStateFile(projectDir).taskPermit;
+  if (!p) return null;
+  if (p.until && new Date(p.until).getTime() <= Date.now()) return null;
+  return p;
+};
+
+const setTaskPermit = (projectDir, on) => {
+  const data = readRouteStateFile(projectDir);
+  if (on) {
+    data.taskPermit = { at: new Date().toISOString(), until: new Date(Date.now() + TASK_PERMIT_MS).toISOString() };
+  } else {
+    delete data.taskPermit;
+  }
+  writeRouteStateFile(projectDir, data);
+};
+
+const buildPermitBanner = () =>
+  [
+    '## ✅ 任务批准已生效（项目级）' + PLUGIN_STAMP,
+    '用户已批准本任务。本项目所有会话（含子代理）直接执行，**不要再请求确认**。',
+    '- 有效期：到 `git push` / 开 PR，或用户说「先别改」「新任务」为止。',
+    '- 只做任务范围内的事；范围外记录不修；禁止删功能/降级；先复现再改。',
+    INJECT_MARK,
+  ].join('\n');
+
+
 
 const memoryDir = (projectDir) => path.join(projectDir, '.memory');
 const userMemoryDir = () => path.join(os.homedir(), '.config', 'opencode', '.memory');
@@ -2578,6 +2651,19 @@ export default Plugin.define({
         const wantsSwitch = userText.includes('切换路由') || userText.includes('换流程') || userText.includes('重新匹配');
         // 去掉切换指令本身再匹配，避免「切换路由」里的"路由"误命中 project-docs
         const newRoute = matchRoute(wantsSwitch ? userText.replace(/切换路由|换流程|重新匹配/g, ' ') : userText);
+        // 无人值守开关：项目级，覆盖所有会话（含子代理）
+        if (AUTO_OFF_RE.test(text)) setAutoGate(projectDir, false);
+        else if (AUTO_ON_RE.test(text)) setAutoGate(projectDir, true);
+        const autoGateNow = readAutoGate(projectDir);
+        const taskPermitNow = readTaskPermit(projectDir);
+        // 明确的叫停/新任务/新一轮评审不享受之前的批准
+        const relaxed = Boolean(
+          autoGateNow ||
+            (taskPermitNow &&
+              !DIAG_NEW_TASK_RE.test(text) &&
+              !DIAG_REVOKE_RE.test(text) &&
+              !PR_REVIEW_RE.test(text))
+        );
         const injections = [];
 
         let route = null;
@@ -2669,7 +2755,7 @@ export default Plugin.define({
               injections.push(buildPhaseBanner(phase, phaseNotes));
             } else if (route) {
               injections.push(buildRouteInjection(route, skillsDir));
-              if (route.id === DIAG_ROUTE) {
+              if (route.id === DIAG_ROUTE && !relaxed) {
                 // 批准按任务持久化：批准轮或之后的中性消息都显示已放行；新 Bug 报告重新要求确认
                 const stD = readRouteState(projectDir, sid) || {};
                 const approvedNow =
@@ -2684,7 +2770,11 @@ export default Plugin.define({
 
             /* 修复/评审门禁 → 供 execute.before 硬拦截写入工具。
              * 批准按「任务」持久化：同一任务后续步骤不再反复问；新 Bug 报告或
-             * push/开 PR 之后重新要求确认。门禁按消息意图触发，不依赖路由锁。 */
+             * push/开 PR 之后重新要求确认。门禁按消息意图触发，不依赖路由锁。
+             * 无人值守模式（项目级）下整体不拦。 */
+            if (relaxed) {
+              turnGates.set(sid, { blocked: false, reason: '' });
+            } else {
             const prReview = PR_REVIEW_RE.test(text);
             const gateApproved = diagApproved(text);
             const diagIntent = DIAG_INTENT_RE.test(text);
@@ -2704,10 +2794,15 @@ export default Plugin.define({
               }
               if (prReview || pending === 'pr') patch.prApprovedAt = new Date().toISOString();
               setRouteGate(projectDir, sid, patch);
+              // 批准当前门禁 → 项目级任务许可，子代理会话直接继承，不用主控逐个再批
+              if (diagIntent || prReview || pending || needsRearm) setTaskPermit(projectDir, true);
             } else {
               const clear = {};
               // 只有明确的新任务/叫停才重置修复批准；贴日志、说"还是报错"都不重置
-              if (diagRevoke || diagNewTask) clear.diagApprovedAt = null;
+              if (diagRevoke || diagNewTask) {
+                clear.diagApprovedAt = null;
+                setTaskPermit(projectDir, false);
+              }
               if (prReview) clear.prApprovedAt = null;
               if (Object.keys(clear).length) setRouteGate(projectDir, sid, clear);
             }
@@ -2745,6 +2840,9 @@ export default Plugin.define({
             if ((diagIntent || (!gateApproved && needsRearm)) && !(route && route.id === DIAG_ROUTE)) {
               injections.push(buildDiagBanner(hasDiag));
             }
+            }
+            if (autoGateNow) injections.push(buildAutoBanner());
+            else if (taskPermitNow) injections.push(buildPermitBanner());
           }
         }
 
@@ -2920,8 +3018,10 @@ export default Plugin.define({
           const pushed = /(^|\s)git\s+push(\s|$)/.test(cmd);
           const prOpened = /(^|\s)gh\s+pr\s+(create|merge|ready)(\s|$)/.test(cmd);
           if (!pushed && !prOpened) return;
+          if (readAutoGate(projectDir)) return; // 无人值守模式不因推送重置
           const sid = event.sessionID || lastActiveSession;
           if (!sid) return;
+          setTaskPermit(projectDir, false);
           setRouteGate(projectDir, sid, {
             gateRearm: new Date().toISOString(),
             diagApprovedAt: null,
