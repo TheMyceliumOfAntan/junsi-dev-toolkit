@@ -403,6 +403,19 @@ const WRITE_TOOLS = new Set(['edit', 'write', 'patch', 'apply_patch', 'multiedit
 /* sessionID → 本轮门禁状态 { blocked, reason } */
 const turnGates = new Map();
 
+/* 门禁只拦项目内源码；临时目录/项目外脚本不拦（写辅助脚本是正常操作） */
+const gateTargetInProject = (projectDir, input) => {
+  const p = input && (input.filePath || input.path || input.file_path || input.target || '');
+  if (!p || typeof p !== 'string') return true;
+  try {
+    const abs = path.resolve(projectDir, p).toLowerCase();
+    const root = path.resolve(projectDir).toLowerCase();
+    return abs === root || abs.startsWith(root + path.sep);
+  } catch {
+    return true;
+  }
+};
+
 const buildRearmBanner = () =>
   [
     '## 🚫 任务门禁：上一任务已推送/开 PR（禁止继续改）' + PLUGIN_STAMP,
@@ -438,15 +451,25 @@ const buildPrReviewBanner = (approved) => {
 };
 
 
-const buildRouteInjection = (route, skillsDir) => {
+const buildRouteInjection = (route, skillsDir, compact = false) => {
   const skillBody = readSkillContent(skillsDir, route);
-  return [
+  const head = [
     '# junsi-dev-toolkit 路由（代码级匹配）',
     '',
     '## 强制路由宣告',
     `- 路由：\`${route.id}\``,
+    `  1. 回复开头必须输出 \`📌 路由宣告: ${route.id} ${PLUGIN_STAMP}\`（插件生效标记）`,
+  ];
+  if (compact) {
+    return [
+      ...head,
+      '  2. 子技能流程已在本会话首轮注入，按它继续；不要重复引用规则原文。',
+      INJECT_MARK,
+    ].join('\n');
+  }
+  return [
+    ...head,
     '- 要求：',
-    `  1. 回复开头必须输出 \`📌 路由宣告: ${route.id} ${PLUGIN_STAMP}\`，未输出视为违规（这行同时是插件生效标记）`,
     `  2. 严格遵守下方子技能流程（全文已注入，无需再读文件）`,
     '  3. 动手实现/修复前先做远程更新预检（Gate 0）：`git fetch` + 查上游提交/CHANGELOG/issue，确认上游未实现/未修复才自研；已实现则提示用户改用上游，不重复造轮子',
     '  4. 涉及 API/架构/UI/行为变更 → 必须调用 project-docs 的 `update_doc`/`create_adr`，不得自己乱写文档',
@@ -458,7 +481,7 @@ const buildRouteInjection = (route, skillsDir) => {
     '  10. **禁止用移除整个功能/模块解决依赖冲突**：先确认冲突真实存在（feature 是否启用、依赖是否可选）；砍功能只能作为最后手段并单独确认。一个 issue 推送/开 PR 后必须停，不得自动开始下一个。',
     '  11. 缺任何一项不得说"完成"',
     '',
-    '## 子技能全文（必读必守）',
+    '## 子技能全文（首轮注入）',
     '',
     skillBody,
     INJECT_MARK,
@@ -2631,6 +2654,8 @@ export default Plugin.define({
 
     /* ---- 4. 路由注入（prompt 准入钩子：只做判定 + 暂存） ---- */
     const seenSessions = new Set();
+    // 会话+路由 → 是否已注入完整子技能；避免每轮重复塞规则淹没任务上下文
+    const sessionFullSkillInjected = new Set();
     // 会话 → agent id，供每轮 system 注入判断（Ultra Build 追加提示）
     const sessionAgents = new Map();
     // 注入内容不写回用户消息，改由 context 钩子追加到 system 提示，避免污染用户输入。
@@ -2665,6 +2690,14 @@ export default Plugin.define({
               !PR_REVIEW_RE.test(text))
         );
         const injections = [];
+        // 子技能全文只在本会话首轮注入；之后只注入路由戳，避免规则淹没任务上下文
+        const fullSkillInjected = sessionFullSkillInjected;
+        const injectRoute = (r) => {
+          const key = `${sid}:${r.id}`;
+          const compact = fullSkillInjected.has(key);
+          if (!compact) fullSkillInjected.add(key);
+          injections.push(buildRouteInjection(r, skillsDir, compact));
+        };
 
         let route = null;
         const phaseNotes = [];
@@ -2751,10 +2784,10 @@ export default Plugin.define({
                 }
               }
 
-              injections.push(buildRouteInjection(route, skillsDir));
+              injectRoute(route);
               injections.push(buildPhaseBanner(phase, phaseNotes));
             } else if (route) {
-              injections.push(buildRouteInjection(route, skillsDir));
+              injectRoute(route);
               if (route.id === DIAG_ROUTE && !relaxed) {
                 // 批准按任务持久化：批准轮或之后的中性消息都显示已放行；新 Bug 报告重新要求确认
                 const stD = readRouteState(projectDir, sid) || {};
@@ -2762,7 +2795,12 @@ export default Plugin.define({
                   !DIAG_REVOKE_RE.test(text) &&
                   !DIAG_NEW_TASK_RE.test(text) &&
                   (diagApproved(text) || Boolean(stD.diagApprovedAt));
-                injections.push(buildDiagBanner(approvedNow));
+                // 已批准时只留一行状态，不再每轮灌整篇门禁规则
+                injections.push(
+                  approvedNow
+                    ? '- ✅ 修复门禁已批准（本任务）：直接继续，不要再请求确认；范围外不修。'
+                    : buildDiagBanner(false)
+                );
               }
             } else if (isFirst) {
               injections.push(buildFullRoutingTable());
@@ -2835,7 +2873,7 @@ export default Plugin.define({
                         ? '上一任务已推送/开 PR，需重新确认'
                         : '',
             });
-            if (prReview) injections.push(buildPrReviewBanner(hasPr));
+            if (prReview) injections.push(hasPr ? '- ✅ PR 评审分类已确认：只改已确认项，范围外另开 PR。' : buildPrReviewBanner(false));
             if (needsRearm && !gateApproved) injections.push(buildRearmBanner());
             if ((diagIntent || (!gateApproved && needsRearm)) && !(route && route.id === DIAG_ROUTE)) {
               injections.push(buildDiagBanner(hasDiag));
@@ -2990,7 +3028,7 @@ export default Plugin.define({
         const sid = (event && event.sessionID) || lastActiveSession;
         const gate = sid ? turnGates.get(sid) : null;
         const toolName = String((event && event.tool) || '').toLowerCase();
-        if (gate && gate.blocked && WRITE_TOOLS.has(toolName)) {
+        if (gate && gate.blocked && WRITE_TOOLS.has(toolName) && gateTargetInProject(projectDir, event && event.input)) {
           throw new Error(
             `[junsi-dev-toolkit 门禁] ${gate.reason}：已拦截写入工具 ${toolName}。` +
               '必须先输出完整方案卡（或评审分类表）并停下，等用户明确回「按这个改」再动手；问完问题直接改文件同样违规。'

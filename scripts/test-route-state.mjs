@@ -177,6 +177,9 @@ console.log('\n== 1. 新需求首条 → RDD / clarify ==');
   check(hasPhase(injected, 'clarify'), '注入 CLARIFY 门禁横幅');
   check(injected.includes('禁止'), '横幅含禁止改代码');
   check(sessionState('s1')?.phase === 'clarify', '状态文件 phase=clarify');
+
+  const second = await send('s1', '补充：还要支持邮箱验证');
+  check(!second.injected.includes('## Phase 1: CLARIFY'), '子技能全文只在首轮注入，后续不重复');
 }
 
 console.log('\n== 2. 用户说「开始」→ implement ==');
@@ -379,11 +382,9 @@ console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
   check(doubt.injected.includes('修复门禁：方案未确认'), '疑问句不放行');
 
   const approve = await send('s8', '按这个改');
-  check(approve.injected.includes('修复门禁：已放行'), '「按这个改」→ 放行');
+  check(approve.injected.includes('修复门禁已批准'), '「按这个改」→ 放行');
   check(!approve.injected.includes('修复门禁：方案未确认'), '放行轮不注入禁止横幅');
-  check(approve.injected.includes('原始复测'), '放行横幅要求原始复测');
-  check(approve.injected.includes('playwright'), '放行横幅点明 UI 用 playwright 验证');
-  check(approve.injected.includes('flaky'), '放行横幅要求报告 flaky');
+  check(!approve.injected.includes('## 修复门禁（硬性'), '已批准后不重复灌整篇门禁规则');
 
   const next = await send('s8', '顺便看看日志');
   check(!next.injected.includes('修复门禁：方案未确认'), '批准按任务保持，下一轮不再重复拦');
@@ -396,9 +397,9 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
 {
   resetAll();
   const guard = hooks.get('execute.before');
-  const tryTool = async (sid, tool) => {
+  const tryTool = async (sid, tool, input) => {
     try {
-      await guard({ sessionID: sid, tool, input: { filePath: 'x.ts', content: '' } });
+      await guard({ sessionID: sid, tool, input: input || { filePath: 'x.ts', content: '' } });
       return false;
     } catch {
       return true;
@@ -411,6 +412,10 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
   check(await tryTool('s9', 'write'), '未确认时拦截 write');
   check(await tryTool('s9', 'apply_patch'), '未确认时拦截 apply_patch');
   check(!(await tryTool('s9', 'bash')), '不拦截 bash（只读取证可用）');
+  check(
+    !(await tryTool('s9', 'write', { filePath: `${os.tmpdir()}\\helper.js`, content: 'x' })),
+    '项目外临时脚本不被门禁拦'
+  );
 
   await send('s9', '按这个改\n\nHow it got there\nworked for 5m, no changes');
   check(!(await tryTool('s9', 'edit')), '第三方调用方追加环境信息时仍识别放行');
