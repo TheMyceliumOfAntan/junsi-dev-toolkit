@@ -26,7 +26,7 @@ description: 开发任务工具包。根据用户意图自动路由到专用子�
 
 ## Cluster 模式
 
-多 Agent 集群：主 Agent（`cluster`，primary 模式，Tab 切换）总体规划 → 动态检测本机可用模型（`cluster-scan-models`）→ 生成分配方案（`cluster-allocation`）→ **question 工具问用户确认** → 派发给 5 个专精 subagent（`cluster-planner`/`cluster-frontend`/`cluster-backend`/`cluster-qa`/`cluster-docs`）→ 汇总验证。
+多 Agent 集群：主 Agent（`cluster`，primary 模式，Tab 切换）总体规划 → 动态检测本机可用模型（`cluster-scan-models`）→ 生成分配方案（`cluster-allocation`）→ **question 工具问用户确认（仅首次；任务已批准或无人值守时直接派发，不逐个/逐轮确认）** → 派发给 5 个专精 subagent（`cluster-planner`/`cluster-frontend`/`cluster-backend`/`cluster-qa`/`cluster-docs`）→ 汇总验证。
 
 - subagent 模型按本机可用性动态注入（无 key 自动降级回退），详见 `./cluster/SKILL.md`
 
