@@ -313,6 +313,9 @@ const DIAG_INTENT_RE =
   /(报错|不对|不工作|返回错误|空列表|崩溃|白屏|全黑|黑屏|花屏|卡顿|很卡|变卡|很慢|太慢|变慢|卡住|没响应|失效|没生效|不生效|没反应|无反应|不加载|加载不出来|显示异常|有问题|bug|异常|闪退|错位|重叠|闪烁|看不清|样式|布局|按钮|点击|拖动|掉帧|模糊|截断|溢出|没对齐|修一下|修下|改一下|改下)/i;
 const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(都|全|直接|乱|继续|再)?\s*(改|修|动手|跳过)/;
 const DIAG_REVOKE_RE = /(先别|不要|别|先不|暂停|停下|停手)[\s\S]{0,6}(改|修|动手)|(先|给我|看)[\s\S]{0,4}(方案|计划)/;
+/* 明确的新任务信号：只有这些才重置批准，贴日志/说“还是报错”不重置（长任务要能无人值守） */
+const DIAG_NEW_TASK_RE =
+  /(新任务|下一个\s*(issue|问题|任务)|还有(一个|个)?\s*(别的|新)?\s*(问题|issue)|另一个\s*(问题|issue)|再修一个|换个问题|新\s*issue)/i;
 
 const DIAG_PLAN_ITEMS = [
   '1. 根因（标签：已证明/已读证/潜在 + 证据）',
@@ -326,7 +329,8 @@ const buildDiagBanner = (approved) => {
   if (approved) {
     return [
       '## ✅ 修复门禁：已放行（本任务）' + PLUGIN_STAMP,
-      '用户已确认本任务的方案，可以继续改代码。同一任务后续步骤不再重复询问。',
+      '用户已确认本任务的方案，可以继续改代码。**不要再请求确认**，直接做到任务完成（推送/开 PR 才停）。',
+      '- 同一任务后续步骤（贴日志、说"还是报错"、继续修）都不会重置批准。',
       '- 只改方案卡里列出的文件与行为；超出范围 → 停下报告并询问，不顺手改。',
       '- 必须保住方案卡承诺的「用户可见行为」；要移除/禁用/降级任何现有能力，先停下重新确认。',
       '- 改完必须做**原始复测**：UI/交互/样式/媒体问题用 playwright 打开本地页面（或 CDP 连真实应用）点一遍，粘截图 + console + network；`pnpm verify` / 单测 / 编译 / lint 都不算 UI 验证。',
@@ -340,7 +344,7 @@ const buildDiagBanner = (approved) => {
     '当前为 Bug 修复，本轮还没拿到用户对方案的放行。',
     '**禁止**：编辑/创建文件、写任何实现代码、"先改一点试试"。**写文件会被插件直接拦截。**',
     '允许：读代码、复现问题、跑基线构建/测试（只为取证，不改源码）。',
-    '批准一次即可，同一任务后续步骤不再反复问；报新 Bug 或 push/开 PR 后才会重新要求确认。',
+    '批准一次即可，整个任务后续步骤（贴报错日志、继续修）都不再问；只有明确说「新任务/下一个 issue」、push/开 PR、或「先别改」才重新要求确认。',
     '先复现：用户口述的问题不是根因。打开页面 / 跑命令 / 看日志 / console / network / 截图，把现象变成证据再谈方案。',
     '先做：根因定位 → 用 `question` 工具提交方案卡并让用户选 → **停下等确认**。提问后直接改文件 = 违规。',
     '方案卡缺项 = 没出方案，用户无法判断后果：',
@@ -378,6 +382,9 @@ const diagApproved = (text) => {
 
 /* 版本戳：让用户能在回复里直接看到新插件是否生效 */
 const PLUGIN_STAMP = '[gate-2026-12-05]';
+
+/* 卡住熔断：同一轮连续失败 3 次后禁止继续改文件，强制停下来重读上下文/问人 */
+const stuckCounts = new Map();
 
 /* ---------- PR 评审门禁 ----------
  * 评审（尤其 AI 评审）不是授权。命中评审意图的那一轮禁止改代码，必须先分类并停下等确认。
@@ -544,7 +551,9 @@ const readRouteState = (projectDir, sessionID) => {
 
 const writeRouteState = (projectDir, sessionID, { route, phase, baseBranch }) => {
   const data = readRouteStateFile(projectDir);
+  const prev = data.sessions[sessionID || ''] || {};
   const state = {
+    ...prev, // 保留 diagApprovedAt / prApprovedAt / gateRearm，路由重匹配不能清掉批准
     route,
     phase: phase || 'n/a',
     ...(baseBranch ? { baseBranch } : {}),
@@ -603,8 +612,8 @@ const setRouteBaseBranch = (projectDir, sessionID, branch) => {
 /* 门禁放行状态：按任务持久化，避免每一步都重新批准 */
 const setRouteGate = (projectDir, sessionID, patch) => {
   const data = readRouteStateFile(projectDir);
-  const st = data.sessions[sessionID || ''];
-  if (!st) return null;
+  // 会话条目可能不存在（消息命中 Bug 意图但没命中路由关键词）——必须补建，否则批准写不进去
+  const st = data.sessions[sessionID || ''] || (data.sessions[sessionID || ''] = { route: '', phase: 'n/a' });
   for (const [k, v] of Object.entries(patch)) {
     if (v === null || v === undefined || v === false) delete st[k];
     else st[k] = v;
@@ -2665,7 +2674,8 @@ export default Plugin.define({
                 const stD = readRouteState(projectDir, sid) || {};
                 const approvedNow =
                   !DIAG_REVOKE_RE.test(text) &&
-                  (diagApproved(text) || (Boolean(stD.diagApprovedAt) && !DIAG_INTENT_RE.test(text)));
+                  !DIAG_NEW_TASK_RE.test(text) &&
+                  (diagApproved(text) || Boolean(stD.diagApprovedAt));
                 injections.push(buildDiagBanner(approvedNow));
               }
             } else if (isFirst) {
@@ -2679,42 +2689,56 @@ export default Plugin.define({
             const gateApproved = diagApproved(text);
             const diagIntent = DIAG_INTENT_RE.test(text);
             const diagRevoke = DIAG_REVOKE_RE.test(text);
+            const diagNewTask = DIAG_NEW_TASK_RE.test(text);
             const stNow = readRouteState(projectDir, sid) || {};
             const hadDiag = Boolean(stNow.diagApprovedAt);
             const hadPr = Boolean(stNow.prApprovedAt);
             const needsRearm = Boolean(stNow.gateRearm);
+            const pending = stNow.gatePending;
 
-            if (gateApproved && !diagRevoke) {
-              setRouteGate(projectDir, sid, {
-                diagApprovedAt: new Date().toISOString(),
-                prApprovedAt: new Date().toISOString(),
-                gateRearm: null,
-              });
+            if (gateApproved && !diagRevoke && !diagNewTask) {
+              const patch = { gateRearm: null, gatePending: null };
+              // 只批准当前正在等待的门禁：RDD 的「开始」不等于批准了 Bug 修复
+              if (diagIntent || (route && route.id === DIAG_ROUTE) || pending === 'diag') {
+                patch.diagApprovedAt = new Date().toISOString();
+              }
+              if (prReview || pending === 'pr') patch.prApprovedAt = new Date().toISOString();
+              setRouteGate(projectDir, sid, patch);
             } else {
               const clear = {};
-              if (diagIntent || diagRevoke) clear.diagApprovedAt = null;
+              // 只有明确的新任务/叫停才重置修复批准；贴日志、说"还是报错"都不重置
+              if (diagRevoke || diagNewTask) clear.diagApprovedAt = null;
               if (prReview) clear.prApprovedAt = null;
               if (Object.keys(clear).length) setRouteGate(projectDir, sid, clear);
             }
 
-            const hasDiag = !diagRevoke && (gateApproved || (!diagIntent && hadDiag));
+            const hasDiag = !diagRevoke && !diagNewTask && (gateApproved || hadDiag);
             const hasPr = gateApproved || (!prReview && hadPr);
             const blocked =
               diagRevoke ||
+              diagNewTask ||
               (!gateApproved && needsRearm) ||
               (diagIntent && !hasDiag) ||
               (prReview && !hasPr);
+            if (blocked) {
+              const waitFor = [];
+              if (!hasDiag && (diagIntent || diagRevoke || diagNewTask)) waitFor.push('diag');
+              if (!hasPr && prReview) waitFor.push('pr');
+              if (waitFor.length) setRouteGate(projectDir, sid, { gatePending: waitFor[0] });
+            }
             turnGates.set(sid, {
               blocked,
               reason: diagRevoke
                 ? '用户要求暂停/先看方案'
-                : prReview
-                  ? 'PR 评审未分类确认'
-                  : diagIntent
-                    ? 'Bug 修复方案未确认'
-                    : needsRearm
-                      ? '上一任务已推送/开 PR，需重新确认'
-                      : '',
+                : diagNewTask
+                  ? '新任务需重新确认方案'
+                  : prReview
+                    ? 'PR 评审未分类确认'
+                    : diagIntent
+                      ? 'Bug 修复方案未确认'
+                      : needsRearm
+                        ? '上一任务已推送/开 PR，需重新确认'
+                        : '',
             });
             if (prReview) injections.push(buildPrReviewBanner(hasPr));
             if (needsRearm && !gateApproved) injections.push(buildRearmBanner());

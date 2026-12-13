@@ -485,6 +485,31 @@ console.log('\n== 14. 批准按任务持久化 + 推送后重新确认 ==');
   check(await tryTool('s14', 'edit'), '新 Bug 报告重新要求确认');
 }
 
+console.log('\n== 15. 无路由命中的 Bug 报告：批准可持久化 + 无人值守 ==');
+{
+  const guard = hooks.get('execute.before');
+  const tryTool = async (sid, tool) => {
+    try {
+      await guard({ sessionID: sid, tool, input: { filePath: 'x.ts', content: '' } });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  await send('s16', '按钮错位了');
+  check(await tryTool('s16', 'edit'), '无路由 Bug 报告先拦截');
+
+  await send('s16', '按这个改');
+  check(!(await tryTool('s16', 'edit')), '无路由会话批准可持久化');
+
+  await send('s16', '日志里还是报错：error at line 42');
+  check(!(await tryTool('s16', 'edit')), '后续报错日志不重置批准（可无人值守）');
+
+  await send('s16', '下一个 issue：另一个页面布局错位');
+  check(await tryTool('s16', 'edit'), '明确新任务才重新要求确认');
+}
+
 fs.rmSync(harness, { recursive: true, force: true });
 
 console.log(failed ? `\n== 失败 ${failed} 项 ==` : '\n== 全部通过 ==');
