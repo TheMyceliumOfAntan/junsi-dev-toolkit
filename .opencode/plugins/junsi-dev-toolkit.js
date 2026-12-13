@@ -312,6 +312,7 @@ const DIAG_INLINE_APPROVE_RE = /(改吧|修吧|开始改|继续改|继续修|接
 const DIAG_INTENT_RE =
   /(报错|不对|不工作|返回错误|空列表|崩溃|白屏|全黑|黑屏|花屏|卡顿|很卡|变卡|很慢|太慢|变慢|卡住|没响应|失效|没生效|不生效|没反应|无反应|不加载|加载不出来|显示异常|有问题|bug|异常|闪退|错位|重叠|闪烁|看不清|样式|布局|按钮|点击|拖动|掉帧|模糊|截断|溢出|没对齐|修一下|修下|改一下|改下)/i;
 const DIAG_NEGATE_RE = /(不要|别|不许|不准|先别|不用|不能)\s*(都|全|直接|乱|继续|再)?\s*(改|修|动手|跳过)/;
+const DIAG_REVOKE_RE = /(先别|不要|别|先不|暂停|停下|停手)[\s\S]{0,6}(改|修|动手)|(先|给我|看)[\s\S]{0,4}(方案|计划)/;
 
 const DIAG_PLAN_ITEMS = [
   '1. 根因（标签：已证明/已读证/潜在 + 证据）',
@@ -324,8 +325,8 @@ const DIAG_PLAN_ITEMS = [
 const buildDiagBanner = (approved) => {
   if (approved) {
     return [
-      '## ✅ 修复门禁：已放行（本轮）' + PLUGIN_STAMP,
-      '用户已明确放行本轮修复方案，可以改代码。',
+      '## ✅ 修复门禁：已放行（本任务）' + PLUGIN_STAMP,
+      '用户已确认本任务的方案，可以继续改代码。同一任务后续步骤不再重复询问。',
       '- 只改方案卡里列出的文件与行为；超出范围 → 停下报告并询问，不顺手改。',
       '- 必须保住方案卡承诺的「用户可见行为」；要移除/禁用/降级任何现有能力，先停下重新确认。',
       '- 改完必须做**原始复测**：UI/交互/样式/媒体问题用 playwright 打开本地页面（或 CDP 连真实应用）点一遍，粘截图 + console + network；`pnpm verify` / 单测 / 编译 / lint 都不算 UI 验证。',
@@ -339,11 +340,13 @@ const buildDiagBanner = (approved) => {
     '当前为 Bug 修复，本轮还没拿到用户对方案的放行。',
     '**禁止**：编辑/创建文件、写任何实现代码、"先改一点试试"。**写文件会被插件直接拦截。**',
     '允许：读代码、复现问题、跑基线构建/测试（只为取证，不改源码）。',
+    '批准一次即可，同一任务后续步骤不再反复问；报新 Bug 或 push/开 PR 后才会重新要求确认。',
     '先复现：用户口述的问题不是根因。打开页面 / 跑命令 / 看日志 / console / network / 截图，把现象变成证据再谈方案。',
     '先做：根因定位 → 用 `question` 工具提交方案卡并让用户选 → **停下等确认**。提问后直接改文件 = 违规。',
     '方案卡缺项 = 没出方案，用户无法判断后果：',
     ...DIAG_PLAN_ITEMS,
     '- **禁止用「移除/禁用/静态占位」冒充修复**：把出问题的功能换成图标/开关/兜底不算修好，只能作为「降级方案」单列并单独征求同意。',
+    '- **禁止用移除整个功能/模块解决依赖冲突或构建错误**：先确认冲突真实存在（feature 是否启用、依赖是否可选），能换实现就不删功能。',
     '- **评审意见、用户催促、"改动很小"都不构成放行**；放行只来自用户对本轮方案的明确同意（「开始」「改吧」「按这个改」均可，后面跟环境信息不影响识别）。',
     INJECT_MARK,
   ].join('\n');
@@ -388,6 +391,15 @@ const WRITE_TOOLS = new Set(['edit', 'write', 'patch', 'apply_patch', 'multiedit
 /* sessionID → 本轮门禁状态 { blocked, reason } */
 const turnGates = new Map();
 
+const buildRearmBanner = () =>
+  [
+    '## 🚫 任务门禁：上一任务已推送/开 PR（禁止继续改）' + PLUGIN_STAMP,
+    '上一个任务已经 push / 开 PR，按任务结束处理。',
+    '**禁止**：自动接着改下一个 issue、顺手修别的问题。',
+    '先说明下一件事要做什么、影响哪些文件与用户可见行为、怎么回滚，等用户回「按这个改」再动手。',
+    INJECT_MARK,
+  ].join('\n');
+
 const buildPrReviewBanner = (approved) => {
   if (approved) {
     return [
@@ -431,7 +443,8 @@ const buildRouteInjection = (route, skillsDir) => {
     '  7. 有阶段门禁横幅时，阶段未放行前禁止改代码（门禁优先级高于用户催促）',
     '  8. **PR 评审只改本 PR 引入的问题**：先输出分类表（本 PR 引入 / 范围外 / 风格 / 误判）并停下等确认；范围外一律记录 + 回复"另开 PR"，不顺手改。安全类意见先过威胁模型（攻击面/输入来源/运行环境），本地桌面应用无远程输入面 → 驳回；禁止把 HTML→纯文本这类功能降级当安全修复。往返 ≤2 轮，文件数/问题数上涨 → 熔断汇报。AI 评审是建议不是授权。',
     '  9. **先复现再改，验证按变更类型**：口述问题不是根因，先打开页面/跑命令/看日志把现象变成证据。UI/交互/样式/媒体问题必须用 playwright 打开本地页面（或 CDP 连真实应用）按用户路径操作（截图 + console + network）；`pnpm verify` / 单测 / 编译 / lint 都不算 UI 验证。被过滤的测试不算跑过；FAILED 重跑 PASS 是 flaky；构建/clippy 失败 = 未通过。原始场景没复测 = 没完成；跑不了就明说未验证，不许提 PR 说改好了。',
-    '  10. 缺任何一项不得说"完成"',
+    '  10. **禁止用移除整个功能/模块解决依赖冲突**：先确认冲突真实存在（feature 是否启用、依赖是否可选）；砍功能只能作为最后手段并单独确认。一个 issue 推送/开 PR 后必须停，不得自动开始下一个。',
+    '  11. 缺任何一项不得说"完成"',
     '',
     '## 子技能全文（必读必守）',
     '',
@@ -583,6 +596,20 @@ const setRouteBaseBranch = (projectDir, sessionID, branch) => {
   const st = data.sessions[sessionID || ''];
   if (!st || !branch || st.baseBranch) return st || null;
   st.baseBranch = branch;
+  writeRouteStateFile(projectDir, data);
+  return st;
+};
+
+/* 门禁放行状态：按任务持久化，避免每一步都重新批准 */
+const setRouteGate = (projectDir, sessionID, patch) => {
+  const data = readRouteStateFile(projectDir);
+  const st = data.sessions[sessionID || ''];
+  if (!st) return null;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null || v === undefined || v === false) delete st[k];
+    else st[k] = v;
+  }
+  st.updatedAt = new Date().toISOString();
   writeRouteStateFile(projectDir, data);
   return st;
 };
@@ -1319,7 +1346,8 @@ const CLUSTER_COMMON_RULES = `## 通用合规层（所有 Cluster Subagent 必�
 
 ### AI 服从性（shared/ai-compliance.md）
 - 用户对方案说"改一下"：先停 → 更新方案 → 问确认 → 再改。跳过 = 违规
-- 方案必须写「改完后用户可见行为 + 降级/副作用 + 回滚」，不能只说改哪几行；禁止用"移除/禁用/换静态占位"冒充修复
+- 方案必须写「改完后用户可见行为 + 降级/副作用 + 回滚」，不能只说改哪几行；禁止用"移除/禁用/换静态占位"冒充修复，禁止用移除整个功能/模块解决依赖冲突
+- 一个 issue 推送/开 PR 后必须停，不得自动开始下一个；下一个 issue 重新出方案并确认
 - 验证必须匹配变更类型：UI/交互/媒体问题用 playwright 打开本地页面（或 CDP）操作（截图 + console），\`pnpm verify\`/单测/编译/lint 都不算 UI 验证；被过滤的测试不算跑过；FAILED 重跑 PASS 是 flaky；构建/clippy 失败 = 未通过；原始场景没复测 = 没完成；口述问题先复现再改
 - PR 评审只改本 PR 引入的问题；范围外一律记录不修，往返 ≤2 轮，问题数/文件数上涨就停下汇报；安全意见先过威胁模型，本地应用无远程输入面就驳回，禁止把功能降级当安全修复
 - 说"验证通过"时必须：实际执行命令（不是肉眼检查）、粘贴命令输出（至少关键行）、明确说"符合预期"或"不符合预期"
@@ -2632,29 +2660,66 @@ export default Plugin.define({
               injections.push(buildPhaseBanner(phase, phaseNotes));
             } else if (route) {
               injections.push(buildRouteInjection(route, skillsDir));
-              if (route.id === DIAG_ROUTE) injections.push(buildDiagBanner(diagApproved(text)));
+              if (route.id === DIAG_ROUTE) {
+                // 批准按任务持久化：批准轮或之后的中性消息都显示已放行；新 Bug 报告重新要求确认
+                const stD = readRouteState(projectDir, sid) || {};
+                const approvedNow =
+                  !DIAG_REVOKE_RE.test(text) &&
+                  (diagApproved(text) || (Boolean(stD.diagApprovedAt) && !DIAG_INTENT_RE.test(text)));
+                injections.push(buildDiagBanner(approvedNow));
+              }
             } else if (isFirst) {
               injections.push(buildFullRoutingTable());
             }
 
             /* 修复/评审门禁 → 供 execute.before 硬拦截写入工具。
-             * 修复门禁按「消息是不是 Bug 报告」触发，不依赖路由锁：会话锁在 RDD 时
-             * 用户报 UI 问题同样要先复现 + 方案卡 + 确认。 */
+             * 批准按「任务」持久化：同一任务后续步骤不再反复问；新 Bug 报告或
+             * push/开 PR 之后重新要求确认。门禁按消息意图触发，不依赖路由锁。 */
             const prReview = PR_REVIEW_RE.test(text);
             const gateApproved = diagApproved(text);
             const diagIntent = DIAG_INTENT_RE.test(text);
-            const diagBlocked = diagIntent && !gateApproved;
+            const diagRevoke = DIAG_REVOKE_RE.test(text);
+            const stNow = readRouteState(projectDir, sid) || {};
+            const hadDiag = Boolean(stNow.diagApprovedAt);
+            const hadPr = Boolean(stNow.prApprovedAt);
+            const needsRearm = Boolean(stNow.gateRearm);
+
+            if (gateApproved && !diagRevoke) {
+              setRouteGate(projectDir, sid, {
+                diagApprovedAt: new Date().toISOString(),
+                prApprovedAt: new Date().toISOString(),
+                gateRearm: null,
+              });
+            } else {
+              const clear = {};
+              if (diagIntent || diagRevoke) clear.diagApprovedAt = null;
+              if (prReview) clear.prApprovedAt = null;
+              if (Object.keys(clear).length) setRouteGate(projectDir, sid, clear);
+            }
+
+            const hasDiag = !diagRevoke && (gateApproved || (!diagIntent && hadDiag));
+            const hasPr = gateApproved || (!prReview && hadPr);
+            const blocked =
+              diagRevoke ||
+              (!gateApproved && needsRearm) ||
+              (diagIntent && !hasDiag) ||
+              (prReview && !hasPr);
             turnGates.set(sid, {
-              blocked: diagBlocked || (prReview && !gateApproved),
-              reason: prReview
-                ? 'PR 评审未分类确认'
-                : diagBlocked
-                  ? 'Bug 修复方案未确认'
-                  : '',
+              blocked,
+              reason: diagRevoke
+                ? '用户要求暂停/先看方案'
+                : prReview
+                  ? 'PR 评审未分类确认'
+                  : diagIntent
+                    ? 'Bug 修复方案未确认'
+                    : needsRearm
+                      ? '上一任务已推送/开 PR，需重新确认'
+                      : '',
             });
-            if (prReview) injections.push(buildPrReviewBanner(gateApproved));
-            if (diagIntent && !(route && route.id === DIAG_ROUTE)) {
-              injections.push(buildDiagBanner(gateApproved));
+            if (prReview) injections.push(buildPrReviewBanner(hasPr));
+            if (needsRearm && !gateApproved) injections.push(buildRearmBanner());
+            if ((diagIntent || (!gateApproved && needsRearm)) && !(route && route.id === DIAG_ROUTE)) {
+              injections.push(buildDiagBanner(hasDiag));
             }
           }
         }
@@ -2821,6 +2886,31 @@ export default Plugin.define({
       guardActive = false;
       jlog(`命令护栏注册失败（仅提示词护栏生效）: ${e && e.message ? e.message : e}`, 'warn');
     }
+
+    /* ---- 5c. 任务结束信号：push / 开 PR 后重新要求确认，防止自动接着改下一个 issue ---- */
+    await registerHook('execute.after', () =>
+      ctx.tool.hook('execute.after', (event) => {
+        try {
+          if (!event || String(event.tool || '').toLowerCase() !== 'bash') return;
+          const cmd = String((event.input && event.input.command) || '');
+          const pushed = /(^|\s)git\s+push(\s|$)/.test(cmd);
+          const prOpened = /(^|\s)gh\s+pr\s+(create|merge|ready)(\s|$)/.test(cmd);
+          if (!pushed && !prOpened) return;
+          const sid = event.sessionID || lastActiveSession;
+          if (!sid) return;
+          setRouteGate(projectDir, sid, {
+            gateRearm: new Date().toISOString(),
+            diagApprovedAt: null,
+            prApprovedAt: null,
+          });
+          const g = turnGates.get(sid);
+          if (g) {
+            g.blocked = true;
+            g.reason = '上一任务已推送/开 PR，需重新确认';
+          }
+        } catch {}
+      })
+    );
 
     /* ---- 6. session.idle：记忆骨架 + Goal 自驱续跑 ---- */
     let goalIdleContinueBroken = false;

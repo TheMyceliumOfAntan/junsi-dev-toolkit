@@ -385,7 +385,7 @@ console.log('\n== 12. Bug 修复门禁（方案未确认不放行） ==');
   check(approve.injected.includes('flaky'), '放行横幅要求报告 flaky');
 
   const next = await send('s8', '顺便看看日志');
-  check(next.injected.includes('修复门禁：方案未确认'), '放行只对当轮生效，下一轮重新拦');
+  check(!next.injected.includes('修复门禁：方案未确认'), '批准按任务保持，下一轮不再重复拦');
 
   const negate = await send('s8', '先别改，给我看方案');
   check(negate.injected.includes('修复门禁：方案未确认'), '「先别改」不放行');
@@ -444,6 +444,45 @@ console.log('\n== 13. 硬门禁：未确认禁止写文件 + PR 评审先分类 
     '页面还是白屏，我之前说过：按这个改，日志如下。' + '详细堆栈和复现步骤'.repeat(5)
   );
   check(await tryTool('s13', 'write'), '长消息里引用口令不误判为放行');
+}
+
+console.log('\n== 14. 批准按任务持久化 + 推送后重新确认 ==');
+{
+  const guard = hooks.get('execute.before');
+  const tryTool = async (sid, tool) => {
+    try {
+      await guard({ sessionID: sid, tool, input: { filePath: 'x.ts', content: '' } });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const after = hooks.get('execute.after');
+  check(Boolean(after), 'execute.after 已注册');
+
+  await send('s14', '页面白屏了');
+  check(await tryTool('s14', 'edit'), '新任务先拦截');
+
+  await send('s14', '按这个改');
+  check(!(await tryTool('s14', 'edit')), '批准后放行');
+
+  await send('s14', '日志在这');
+  check(!(await tryTool('s14', 'edit')), '同一任务后续消息保持放行（不再反复批准）');
+
+  await after({
+    sessionID: 's14',
+    tool: 'bash',
+    input: { command: 'git push origin master' },
+    status: 'completed',
+    result: {},
+  });
+  check(await tryTool('s14', 'edit'), 'push 后重新要求确认');
+
+  await send('s14', '按这个改');
+  check(!(await tryTool('s14', 'edit')), '重新确认后放行');
+
+  await send('s14', '还有一个 issue：按钮错位');
+  check(await tryTool('s14', 'edit'), '新 Bug 报告重新要求确认');
 }
 
 fs.rmSync(harness, { recursive: true, force: true });
